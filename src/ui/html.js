@@ -61,7 +61,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${faviconSvg}" />
 
   <meta property="og:type" content="${sharedVideo ? "video.other" : "website"}" />
-  <meta property="og:site_name" content="ViralKand" />
+  <meta property="og:site_name" content="Indianvideos" />
   <meta property="og:title" content="${escapeHtml(pageTitleText)}" />
   <meta property="og:description" content="${escapeHtml(pageDescText)}" />
   <meta property="og:url" content="${escapeHtml(pageUrl)}" />
