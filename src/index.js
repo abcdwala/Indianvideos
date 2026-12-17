@@ -56,7 +56,13 @@ if (url.pathname === "/telegram/webhook" && request.method === "POST") {
         headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" },
       });
     }
-
+    // Mandatory Telegram Channel Membership Verification
+    if (url.pathname === "/api/channel-check" && request.method === "POST") {
+      if (!isSameSiteRequest(request, url)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      return handleChannelCheck(request, env);
+    }
     // Protected Website APIs
     if (url.pathname === "/api/videos") {
       if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
@@ -221,7 +227,7 @@ async function getAppSettings(db) {
     ads_per_video: "1",
     qr_code: "",
     support_username: "",
-    adsgram_block_id: "int-64351",
+    adsgram_block_id: "int-66041",
   };
   if (!db) return defaults;
   try {
@@ -294,10 +300,113 @@ async function getUserAccessState(db, reqUser, env) {
     dateIst,
     qrCode: settings.qr_code || "",
     supportUsername: settings.support_username || "",
-    adsgramBlockId: settings.adsgram_block_id || "int-64351",
+    adsgramBlockId: settings.adsgram_block_id || "int-66041",
   };
 }
+async function handleChannelCheck(request, env) {
+  if (!env.BOT_TOKEN) {
+    return jsonResponse({
+      ok: false,
+      member: false,
+      error: "Bot configuration missing"
+    }, 503);
+  }
 
+  const initData = request.headers.get("X-Tg-Init-Data") || "";
+
+  if (!initData) {
+    return jsonResponse({
+      ok: false,
+      member: false,
+      error: "Telegram authentication required"
+    }, 401);
+  }
+
+  // Verify Telegram signed initData
+  const user = await verifyTelegramInitData(initData, env.BOT_TOKEN);
+
+  if (!user || !user.id || !/^\d+$/.test(String(user.id))) {
+    return jsonResponse({
+      ok: false,
+      member: false,
+      error: "Invalid Telegram authentication"
+    }, 401);
+  }
+
+  // Check authentication freshness
+  const params = new URLSearchParams(initData);
+  const authDate = Number(params.get("auth_date") || 0);
+  const now = Math.floor(Date.now() / 1000);
+
+  if (
+    !authDate ||
+    authDate > now + 60 ||
+    now - authDate > 86400
+  ) {
+    return jsonResponse({
+      ok: false,
+      member: false,
+      error: "Telegram session expired. Reopen the Mini App."
+    }, 401);
+  }
+
+  try {
+    const telegramResponse = await fetch(
+      `https://api.telegram.org/bot${env.BOT_TOKEN}/getChatMember`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          chat_id: "@IndianVdochannel",
+          user_id: user.id
+        }),
+        signal: AbortSignal.timeout(8000)
+      }
+    );
+
+    const result = await telegramResponse.json();
+
+    if (!telegramResponse.ok || !result.ok || !result.result) {
+      console.error(
+        "Channel membership API error:",
+        result.description || "Unknown error"
+      );
+
+      return jsonResponse({
+        ok: false,
+        member: false,
+        error: "Membership verification unavailable. Please try again."
+      }, 503);
+    }
+
+    const memberData = result.result;
+    const status = memberData.status;
+
+    const isMember =
+      status === "creator" ||
+      status === "administrator" ||
+      status === "member" ||
+      (status === "restricted" && memberData.is_member === true);
+
+    return jsonResponse({
+      ok: true,
+      member: isMember
+    }, 200, {
+      "Cache-Control": "no-store"
+    });
+
+  } catch (error) {
+    console.error("Channel verification error:", error);
+
+    return jsonResponse({
+      ok: false,
+      member: false,
+      error: "Could not verify membership. Please try again."
+    }, 503);
+  }
+}
 async function handleApiMe(request, env) {
   const reqUser = await resolveRequestUser(request, env);
   const access = await getUserAccessState(env.DB, reqUser, env);
