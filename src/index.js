@@ -11,7 +11,10 @@ let MEM_POOL = [];
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-
+// Telegram Bot Webhook
+if (url.pathname === "/telegram/webhook" && request.method === "POST") {
+  return handleTelegramWebhook(request, env, url);
+}
     // Home Page ya Shared Post URL (/v/123, /v/s/token, ya ?tgWebAppStartParam=...)
     if (url.pathname === "/" || url.pathname.startsWith("/v/")) {
       let sharedVideo = null;
@@ -1587,4 +1590,107 @@ function jsonResponse(data, status = 200, extraHeaders = {}) {
       ...extraHeaders,
     },
   });
+}
+/* =====================================================
+   INDIANVIDEOS TELEGRAM BOT WEBHOOK
+   ===================================================== */
+
+async function handleTelegramWebhook(request, env, url) {
+  // 1. Security verification
+  const secret = request.headers.get(
+    "X-Telegram-Bot-Api-Secret-Token"
+  ) || "";
+
+  if (!env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+
+  if (!env.BOT_TOKEN) {
+    return new Response("BOT_TOKEN not configured", { status: 500 });
+  }
+
+  // 2. Read Telegram update
+  let update;
+
+  try {
+    update = await request.json();
+  } catch {
+    return new Response("Invalid request", { status: 400 });
+  }
+
+  const message = update?.message;
+  const chatId = message?.chat?.id;
+  const text = String(message?.text || "").trim();
+
+  if (!chatId) return new Response("OK");
+
+  // 3. Commands
+  let reply = "";
+
+  if (/^\/start(?:@\w+)?(?:\s|$)/i.test(text)) {
+    const firstName = String(message?.from?.first_name || "Friend")
+      .replace(/[<>&]/g, "")
+      .slice(0, 40);
+
+    reply =
+      `👋 Welcome ${firstName}!\n\n` +
+      `🎬 Welcome to INDIANVIDEOS\n\n` +
+      `Discover and enjoy videos in one place.\n\n` +
+      `👇 Tap below to open our app.`;
+
+  } else if (/^\/help(?:@\w+)?(?:\s|$)/i.test(text)) {
+    reply =
+      `📖 INDIANVIDEOS HELP\n\n` +
+      `▶ Open Indianvideos – Launch the Mini App\n` +
+      `/start – Start the bot\n` +
+      `/help – Show help\n\n` +
+      `Enjoy your experience! ❤️`;
+
+  } else {
+    reply =
+      `👋 Hello!\n\n` +
+      `Indianvideos open karne ke liye neeche button dabayein.`;
+  }
+
+  // 4. Send Telegram message
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: reply,
+          disable_web_page_preview: true,
+          reply_markup: {
+            inline_keyboard: [
+              [
+                {
+                  text: "▶ OPEN INDIANVIDEOS",
+                  web_app: {
+                    url: url.origin
+                  }
+                }
+              ]
+            ]
+          }
+        })
+      }
+    );
+
+    if (!response.ok) {
+      const error = await response.text();
+      console.error("Telegram API error:", error);
+      return new Response("Telegram API failed", { status: 502 });
+    }
+
+    return new Response("OK");
+
+  } catch (error) {
+    console.error("Telegram webhook error:", error);
+    return new Response("Internal error", { status: 500 });
+  }
 }
