@@ -314,10 +314,10 @@ function startAccessGate() {
     const backModal = document.getElementById("backModal");
     const toast = document.getElementById("toast");
     const skipBackBtn = document.getElementById("skipBackBtn");
-const playPauseBtn = document.getElementById("playPauseBtn");
-const skipForwardBtn = document.getElementById("skipForwardBtn");
-const playbackSpeed = document.getElementById("playbackSpeed");
-const pipBtn = document.getElementById("pipBtn");
+    const playPauseBtn = document.getElementById("playPauseBtn");
+    const skipForwardBtn = document.getElementById("skipForwardBtn");
+    const playbackSpeed = document.getElementById("playbackSpeed");
+    const pipBtn = document.getElementById("pipBtn");
 
     const urlParams = new URLSearchParams(window.location.search);
     let activeNav = "home";
@@ -327,6 +327,7 @@ const pipBtn = document.getElementById("pipBtn");
     let loadedItems = [];
     let currentPlayingItem = null;
     let toastTimer = null;
+    let isPseudoFullscreen = false;
 
     let meState = { access: null, plans: [] };
     let adminData = { settings: {}, plans: [], premiumUsers: [], istDate: "" };
@@ -1523,7 +1524,7 @@ const pipBtn = document.getElementById("pipBtn");
       if (!videoPlayer.getAttribute("src")) return;
       bufferingOverlay.classList.remove("show");
     });
-    
+
 // Play / Pause
 if (playPauseBtn) {
   playPauseBtn.addEventListener("click", () => {
@@ -1588,33 +1589,64 @@ if (pipBtn) {
     }
   });
 }
-     
-  // Fullscreen Button - Video Only
-  if (fsBtn) {
-    fsBtn.addEventListener("click", async () => {
-      try {
-        if (document.fullscreenElement) {
-          await document.exitFullscreen();
-          return;
-        }
 
-        if (videoPlayer.webkitEnterFullscreen) {
-          videoPlayer.webkitEnterFullscreen();
-          return;
-        }
-
-        if (videoPlayer.requestFullscreen) {
-          await videoPlayer.requestFullscreen();
-          return;
-        }
-
-        showToast("Fullscreen is not supported in this Telegram WebView");
-      } catch (error) {
-        showToast("Telegram WebView blocked fullscreen");
-      }
-    });
+function setPseudoFullscreen(enable) {
+  isPseudoFullscreen = Boolean(enable);
+  if (modal) {
+    modal.classList.toggle("pseudo-fs", isPseudoFullscreen);
+    modal.style.position = isPseudoFullscreen ? "fixed" : "";
+    modal.style.inset = isPseudoFullscreen ? "0" : "";
+    modal.style.width = isPseudoFullscreen ? "100vw" : "";
+    modal.style.height = isPseudoFullscreen ? "100vh" : "";
+    modal.style.maxWidth = isPseudoFullscreen ? "none" : "";
+    modal.style.maxHeight = isPseudoFullscreen ? "none" : "";
+    modal.style.zIndex = isPseudoFullscreen ? "9999999" : "";
+    modal.style.background = isPseudoFullscreen ? "#000" : "";
+    modal.style.borderRadius = isPseudoFullscreen ? "0" : "";
   }
-  
+  if (videoPlayer) {
+    videoPlayer.style.width = isPseudoFullscreen ? "100%" : "";
+    videoPlayer.style.height = isPseudoFullscreen ? "100%" : "";
+    videoPlayer.style.objectFit = isPseudoFullscreen ? "contain" : "";
+  }
+  document.body.classList.toggle("video-fs-active", isPseudoFullscreen);
+}
+
+// Fullscreen Button - Video Only (with Telegram WebView fallback)
+if (fsBtn) {
+  fsBtn.addEventListener("click", async () => {
+    try {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+        setPseudoFullscreen(false);
+        return;
+      }
+
+      if (isPseudoFullscreen) {
+        setPseudoFullscreen(false);
+        return;
+      }
+
+      if (typeof videoPlayer.webkitEnterFullscreen === "function") {
+        videoPlayer.webkitEnterFullscreen();
+        return;
+      }
+
+      const target = videoPlayer.parentElement || videoPlayer;
+      if (typeof target.requestFullscreen === "function") {
+        await target.requestFullscreen();
+        return;
+      }
+
+      setPseudoFullscreen(true);
+    } catch {
+      setPseudoFullscreen(!isPseudoFullscreen);
+    }
+  });
+}
+
     async function openItem(item) {
       if (item.playPath) {
         playInModal(item);
@@ -1657,6 +1689,7 @@ if (pipBtn) {
     }
 
     function closePlayer() {
+      setPseudoFullscreen(false);
       modal.classList.remove("open");
       bufferingOverlay.classList.remove("show");
       playerPoster.classList.remove("hidden");
@@ -1676,11 +1709,6 @@ if (pipBtn) {
 
     shareModalBtn.addEventListener("click", () => {
       if (currentPlayingItem) sharePost(currentPlayingItem);
-    });
-
-    fsBtn.addEventListener("click", () => {
-      if (videoPlayer.requestFullscreen) videoPlayer.requestFullscreen().catch(() => {});
-      else if (videoPlayer.webkitEnterFullscreen) videoPlayer.webkitEnterFullscreen();
     });
 
     function createCard(item) {
