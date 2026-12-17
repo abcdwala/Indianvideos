@@ -107,6 +107,128 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       return h;
     }
 
+// ===== 18+ AGE CONFIRMATION + TELEGRAM CHANNEL GATE =====
+
+const AGE_STORAGE_KEY = "indianvideos_18plus_accepted";
+const REQUIRED_CHANNEL = "https://t.me/IndianVdochannel";
+
+let ageConfirmed = localStorage.getItem(AGE_STORAGE_KEY) === "yes";
+
+const accessGate = document.createElement("div");
+accessGate.id = "indianvideosAccessGate";
+accessGate.style.cssText = "position:fixed;inset:0;z-index:999999;background:#090b10;display:none;align-items:center;justify-content:center;padding:24px;color:#fff;font-family:Arial,sans-serif;text-align:center;";
+
+accessGate.innerHTML =
+  '<div style="width:100%;max-width:380px;background:#151823;border:1px solid #292d3c;border-radius:20px;padding:28px 22px;box-sizing:border-box;">' +
+  '<div style="font-size:42px;margin-bottom:14px;">🔞</div>' +
+  '<h2 id="accessGateTitle" style="font-size:23px;margin:0 0 12px;">Age Confirmation</h2>' +
+  '<p id="accessGateMessage" style="font-size:14px;line-height:1.6;color:#b9bdca;margin:0 0 22px;"></p>' +
+  '<button id="accessGatePrimary" style="width:100%;padding:14px;border:0;border-radius:12px;background:#7c3aed;color:white;font-size:15px;font-weight:bold;margin-bottom:10px;">I am 18 or older</button>' +
+  '<button id="accessGateSecondary" style="width:100%;padding:14px;border:1px solid #444;border-radius:12px;background:#252938;color:white;font-size:14px;display:none;">Verify Membership</button>' +
+  '<div id="accessGateStatus" style="font-size:12px;color:#ffb4b4;margin-top:14px;line-height:1.5;"></div>' +
+  '</div>';
+
+document.body.appendChild(accessGate);
+
+const gateTitle = document.getElementById("accessGateTitle");
+const gateMessage = document.getElementById("accessGateMessage");
+const gatePrimary = document.getElementById("accessGatePrimary");
+const gateSecondary = document.getElementById("accessGateSecondary");
+const gateStatus = document.getElementById("accessGateStatus");
+
+function showAccessGate(title, message, primaryText, secondaryText, status) {
+  accessGate.style.display = "flex";
+  gateTitle.textContent = title;
+  gateMessage.textContent = message;
+  gatePrimary.textContent = primaryText || "";
+  gateSecondary.textContent = secondaryText || "";
+  gateSecondary.style.display = secondaryText ? "block" : "none";
+  gateStatus.textContent = status || "";
+}
+
+async function verifyChannelMembership() {
+  gatePrimary.disabled = true;
+  gateSecondary.disabled = true;
+  gateStatus.textContent = "Checking membership...";
+
+  try {
+    if (!tgApp || !tgApp.initData) {
+      throw new Error("Please open this Mini App inside Telegram.");
+    }
+
+    const response = await fetch("/api/channel-check", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Tg-Init-Data": tgApp.initData
+      },
+      body: JSON.stringify({})
+    });
+
+    const data = await response.json();
+
+    if (response.ok && data.ok && data.member === true) {
+      accessGate.style.display = "none";
+      startExistingApp();
+      return;
+    }
+
+    throw new Error(data.error || "Please join the channel first.");
+  } catch (error) {
+    showAccessGate(
+      "Join Our Telegram Channel",
+      "Join our official channel and then verify your membership.",
+      "Join Channel",
+      "Verify Membership",
+      error.message || "Verification failed. Please try again."
+    );
+  } finally {
+    gatePrimary.disabled = false;
+    gateSecondary.disabled = false;
+  }
+}
+
+gatePrimary.addEventListener("click", () => {
+  if (!ageConfirmed) {
+    ageConfirmed = true;
+    localStorage.setItem(AGE_STORAGE_KEY, "yes");
+    showAccessGate(
+      "Join Our Telegram Channel",
+      "Please join our official channel to continue.",
+      "Join Channel",
+      "Verify Membership",
+      ""
+    );
+    return;
+  }
+
+  if (tgApp && typeof tgApp.openTelegramLink === "function") {
+    tgApp.openTelegramLink(REQUIRED_CHANNEL);
+  } else {
+    window.open(REQUIRED_CHANNEL, "_blank");
+  }
+});
+
+gateSecondary.addEventListener("click", verifyChannelMembership);
+
+function startAccessGate() {
+  if (!ageConfirmed) {
+    showAccessGate(
+      "Age Confirmation",
+      "This platform is intended only for adults aged 18 or above. Are you 18 years or older?",
+      "I am 18 or older",
+      "",
+      ""
+    );
+    return;
+  }
+
+  verifyChannelMembership();
+}
+
+// ===== END ACCESS GATE =====
+
     function formatIstTime(ms) {
       if (!ms) return "";
       try {
