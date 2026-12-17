@@ -1,4 +1,3 @@
-
 export function getStyles() {
   return `
     :root {
@@ -229,7 +228,6 @@ export function getStyles() {
       cursor: pointer;
       transition: all 0.18s ease;
     }
-
     .nav-tab:hover { border-color: var(--accent); color: #fff; }
     .nav-tab.active {
       background: linear-gradient(135deg, var(--accent), var(--accent-2));
@@ -460,7 +458,6 @@ export function getStyles() {
     .skel-line { height: 13px; margin: 12px; border-radius: 6px; background: #1e2436; }
     .skel-line.short { width: 55%; margin-top: 8px; }
     @keyframes shimmer {
-
       0% { background-position: 200% 0; }
       100% { background-position: -200% 0; }
     }
@@ -701,8 +698,6 @@ export function getStyles() {
     /* Admin Panel Modal & Premium Limit Modal */
     .sheet-modal {
       position: fixed;
-
-
       inset: 0;
       z-index: 65;
       background: rgba(5, 7, 11, 0.9);
