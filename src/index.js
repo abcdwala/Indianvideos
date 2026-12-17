@@ -1,0 +1,1590 @@
+
+import { ADMIN_IDS, SITEMAP_INDEX_URL, VIDEO_SITEMAPS, TOP_TABS, CATEGORIES } from "./text.js";
+import { renderHtml } from "./ui/html.js";
+
+let dbSchemaReady = false;
+let cachedHmacKey = null;
+const MEM_CACHE = new Map();
+const SHARE_MEM = new Map();
+let MEM_POOL = [];
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    // Home Page ya Shared Post URL (/v/123, /v/s/token, ya ?tgWebAppStartParam=...)
+    if (url.pathname === "/" || url.pathname.startsWith("/v/")) {
+      let sharedVideo = null;
+      const startParam = url.searchParams.get("tgWebAppStartParam") || "";
+      if (startParam) {
+        sharedVideo = await resolveSharedStartParam(startParam, env, false);
+      } else if (url.pathname.startsWith("/v/")) {
+        sharedVideo = await resolveSharedPostFromPath(url.pathname, env, false);
+      }
+
+      const initialData = await getFastInitialData(url, env, ctx);
+      return new Response(renderHtml(url.origin, initialData, sharedVideo), {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    // Social Share Thumbnail Route
+    if (url.pathname.startsWith("/og-img/") && url.pathname.endsWith(".jpg")) {
+      const idOrToken = url.pathname.slice(8, -4);
+      return handleOgImage(idOrToken, env, ctx);
+    }
+
+    if (url.pathname === "/robots.txt") {
+      return new Response(
+        `User-agent: *\nAllow: /\nAllow: /v/\nDisallow: /api/\nDisallow: /m/\nSitemap: ${url.origin}/sitemap.xml\n`,
+        { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400" } }
+      );
+    }
+
+    if (url.pathname === "/sitemap.xml") {
+      const catUrls = CATEGORIES.map(
+        (c) => `  <url><loc>${url.origin}/?cat=${encodeURIComponent(c.id)}</loc><changefreq>hourly</changefreq></url>`
+      ).join("\n");
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${url.origin}/</loc><changefreq>always</changefreq><priority>1.0</priority></url>\n${catUrls}\n</urlset>`;
+      return new Response(xml, {
+        headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" },
+      });
+    }
+
+    // Protected Website APIs
+    if (url.pathname === "/api/videos") {
+      if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
+      return handleApiVideos(request, url, env, ctx);
+    }
+
+    if (url.pathname === "/api/start") {
+      if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
+      const p = (url.searchParams.get("p") || "").trim();
+      const reqUser = await resolveRequestUser(request, env);
+      const access = await getUserAccessState(env.DB, reqUser, env);
+      const item = p ? await resolveSharedStartParam(p, env, access.isAdmin || access.isPremium) : null;
+      return jsonResponse({ item }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (url.pathname === "/api/me") {
+      if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
+      return handleApiMe(request, env);
+    }
+
+    if (url.pathname === "/api/watch" && request.method === "POST") {
+      if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
+      return handleApiWatch(request, env);
+    }
+
+    // Admin Panel APIs
+    if (url.pathname.startsWith("/api/admin/")) {
+      if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
+      return handleAdminRoutes(request, url, env);
+    }
+
+    // Media Streams
+    if (url.pathname === "/m/t") {
+      if (!isSameSiteRequest(request, url, "image")) return new Response("Forbidden", { status: 403 });
+      return handleSignedThumb(url, env, ctx);
+    }
+
+    if (url.pathname === "/m/v") {
+      if (!isSameSiteRequest(request, url, "video")) return new Response("Forbidden", { status: 403 });
+      return handleSignedStream(url, request, env);
+    }
+
+    if (url.pathname === "/m/r") {
+      if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
+      return handleSignedResolve(url, env);
+    }
+
+    if (url.pathname === "/api/sync") {
+      const result = await syncLatestVideoSitemaps(env, true);
+      return jsonResponse(result);
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(syncLatestVideoSitemaps(env, false));
+  },
+};
+
+/* ---------------- INDIA TIMEZONE + USER / ADMIN AUTH ---------------- */
+
+function getIstDateStr(nowMs = Date.now()) {
+  return new Date(nowMs + 19800000).toISOString().slice(0, 10);
+}
+
+function computeExpiryTimestamp(baseMs, value, unit) {
+  const v = Math.max(1, Number(value) || 1);
+  if (unit === "minutes") return baseMs + v * 60 * 1000;
+  if (unit === "days") return baseMs + v * 24 * 60 * 60 * 1000;
+  if (unit === "weeks") return baseMs + v * 7 * 24 * 60 * 60 * 1000;
+  if (unit === "months") {
+    const d = new Date(baseMs);
+    d.setUTCMonth(d.getUTCMonth() + v);
+    return d.getTime();
+  }
+  return baseMs + v * 24 * 60 * 60 * 1000;
+}
+
+function isAdminId(userId, env) {
+  if (!userId) return false;
+  const set = new Set(ADMIN_IDS.map((x) => String(x).trim()));
+  if (env?.ADMIN_IDS) {
+    for (const part of String(env.ADMIN_IDS).split(",")) {
+      if (part.trim()) set.add(part.trim());
+    }
+  }
+  return set.has(String(userId).trim());
+}
+
+async function verifyTelegramInitData(initData, botToken) {
+  if (!initData || !botToken) return null;
+  try {
+    const params = new URLSearchParams(initData);
+    const hash = params.get("hash");
+    if (!hash) return null;
+    params.delete("hash");
+    const pairs = Array.from(params.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([k, v]) => `${k}=${v}`)
+      .join("\n");
+
+    const encoder = new TextEncoder();
+    const secretKey = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode("WebAppData"),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const tokenHash = await crypto.subtle.sign("HMAC", secretKey, encoder.encode(botToken));
+    const checkKey = await crypto.subtle.importKey(
+      "raw",
+      tokenHash,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const sigBuf = await crypto.subtle.sign("HMAC", checkKey, encoder.encode(pairs));
+    const sigHex = Array.from(new Uint8Array(sigBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    if (sigHex !== hash) return null;
+
+    const userRaw = params.get("user");
+    return userRaw ? JSON.parse(userRaw) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveRequestUser(request, env) {
+  const initData = request.headers.get("X-Tg-Init-Data") || "";
+  const headerUid = (request.headers.get("X-Tg-User-Id") || "").trim();
+  const guestId = (request.headers.get("X-Guest-Id") || "").trim();
+
+  let tgUserId = "";
+
+  if (env.BOT_TOKEN && initData) {
+    const verifiedUser = await verifyTelegramInitData(initData, env.BOT_TOKEN);
+    if (verifiedUser?.id) tgUserId = String(verifiedUser.id);
+  } else {
+    if (initData) {
+      try {
+        const u = JSON.parse(new URLSearchParams(initData).get("user") || "{}");
+        if (u?.id) tgUserId = String(u.id);
+      } catch {}
+    }
+    if (!tgUserId && /^\d+$/.test(headerUid)) {
+      tgUserId = headerUid;
+    }
+  }
+
+  const ip = request.headers.get("CF-Connecting-IP") || "anon";
+  const userKey = tgUserId ? `tg:${tgUserId}` : guestId ? `g:${guestId}` : `ip:${ip}`;
+  return { tgUserId, userKey };
+}
+
+async function getAppSettings(db) {
+  const defaults = {
+    free_daily_limit: "5",
+    ads_per_video: "1",
+    qr_code: "",
+    support_username: "",
+    adsgram_block_id: "int-64351",
+  };
+  if (!db) return defaults;
+  try {
+    await ensureSchema(db);
+    const { results } = await db.prepare(`SELECT key, value FROM app_settings`).all();
+    for (const r of results || []) {
+      defaults[r.key] = r.value;
+    }
+  } catch {}
+  return defaults;
+}
+
+async function getPlans(db) {
+  if (!db) return [];
+  try {
+    await ensureSchema(db);
+    const { results } = await db
+      .prepare(`SELECT id, title, price, duration_value, duration_unit, description FROM plans ORDER BY id ASC`)
+      .all();
+    return results || [];
+  } catch {
+    return [];
+  }
+}
+
+async function getUserAccessState(db, reqUser, env) {
+  const now = Date.now();
+  const dateIst = getIstDateStr(now);
+  const settings = await getAppSettings(db);
+  const freeLimit = Math.max(0, Number(settings.free_daily_limit ?? 5));
+  const adsPerVideo = Math.max(1, Math.min(10, Number(settings.ads_per_video ?? 1) || 1));
+  const isAdmin = isAdminId(reqUser.tgUserId, env);
+
+  let premiumRow = null;
+  let usedToday = 0;
+
+  if (db) {
+    try {
+      await ensureSchema(db);
+      if (reqUser.tgUserId) {
+        premiumRow = await db
+
+          .prepare(`SELECT user_id, plan_label, granted_at, expires_at FROM premium_users WHERE user_id = ? LIMIT 1`)
+          .bind(reqUser.tgUserId)
+          .first();
+      }
+      const usageRow = await db
+        .prepare(`SELECT COUNT(*) AS cnt FROM watched_videos WHERE user_key = ? AND date_ist = ?`)
+        .bind(reqUser.userKey, dateIst)
+        .first();
+      usedToday = Number(usageRow?.cnt || 0);
+    } catch {}
+  }
+
+  const isPremium = Boolean(premiumRow && Number(premiumRow.expires_at) > now);
+
+  return {
+    tgUserId: reqUser.tgUserId || "",
+    isAdmin,
+    isPremium,
+    premium: isPremium
+      ? {
+          planLabel: premiumRow.plan_label || "Premium",
+          expiresAt: Number(premiumRow.expires_at),
+        }
+      : null,
+    freeLimit,
+    adsPerVideo,
+    usedToday,
+    dateIst,
+    qrCode: settings.qr_code || "",
+    supportUsername: settings.support_username || "",
+    adsgramBlockId: settings.adsgram_block_id || "int-64351",
+  };
+}
+
+async function handleApiMe(request, env) {
+  const reqUser = await resolveRequestUser(request, env);
+  const access = await getUserAccessState(env.DB, reqUser, env);
+  const plans = await getPlans(env.DB);
+  return jsonResponse({ access, plans }, 200, { "Cache-Control": "no-store" });
+}
+
+async function handleApiWatch(request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {}
+
+  const watchKey = body?.watchKey || "";
+  const payload = await verifyPayload(watchKey, env.APP_SECRET);
+  if (!payload || payload.t !== "w") {
+    return jsonResponse({ allowed: false, error: "Invalid watch token" }, 403);
+  }
+
+  const reqUser = await resolveRequestUser(request, env);
+  const access = await getUserAccessState(env.DB, reqUser, env);
+  const canBypass = access.isAdmin || access.isPremium;
+  const mediaKey = await shortHashHex(payload.loc || payload.mp4 || payload.title || "v", 16);
+
+  let showAd = false;
+
+  if (!canBypass) {
+    let alreadyWatched = false;
+    if (env.DB) {
+      await ensureSchema(env.DB);
+      const row = await env.DB.prepare(
+        `SELECT 1 FROM watched_videos WHERE user_key = ? AND date_ist = ? AND media_key = ? LIMIT 1`
+      )
+        .bind(reqUser.userKey, access.dateIst, mediaKey)
+        .first();
+      alreadyWatched = Boolean(row);
+    }
+
+    if (!alreadyWatched) {
+      if (access.usedToday < access.freeLimit) {
+        if (env.DB) {
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO watched_videos (user_key, date_ist, media_key, created_at) VALUES (?, ?, ?, ?)`
+          )
+            .bind(reqUser.userKey, access.dateIst, mediaKey, Date.now())
+            .run();
+        }
+        access.usedToday += 1;
+        showAd = false;
+      } else {
+        showAd = true;
+      }
+    }
+  }
+
+  let mp4 = payload.mp4 || "";
+  let thumb = payload.thumb || "";
+  let title = payload.title || "Video";
+  let itemId = payload.id || null;
+
+  if (!mp4 && payload.loc) {
+    if (env.DB) {
+      try {
+        const row = await env.DB.prepare(`SELECT id, mp4, thumb, title FROM videos WHERE loc = ? LIMIT 1`)
+          .bind(payload.loc)
+          .first();
+        if (row?.mp4) {
+          mp4 = row.mp4;
+          thumb = row.thumb || thumb;
+          title = row.title || title;
+          itemId = row.id;
+        }
+      } catch {}
+    }
+
+    if (!mp4) {
+      try {
+        const html = await fetchTextLimited(payload.loc, 180000, 6500);
+        const mp4Match = html.match(/https?:\/\/[^"'\s<>\\]+\.mp4(?:\?[^"'\s<>\\]*)?/i);
+        if (mp4Match) {
+          mp4 = mp4Match[0].replace(/\\\//g, "/");
+          const posterMatch =
+            html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/poster=["']([^"']+)["']/i);
+          if (!thumb && posterMatch) thumb = posterMatch[1].replace(/\\\//g, "/");
+
+          if (env.DB) {
+            await saveItemsToD1(
+              env.DB,
+              [{ loc: payload.loc, title, desc: payload.desc || "", thumb, mp4, duration: payload.dur || 0, date: "" }],
+              "resolved",
+              ""
+            ).catch(() => {});
+          }
+        }
+      } catch {}
+    }
+  }
+
+  if (!mp4) {
+    return jsonResponse({ allowed: false, error: "Stream unavailable", access }, 200);
+  }
+
+  const playPath = `/m/v?k=${encodeURIComponent(await signMediaToken(mp4, "v", env.APP_SECRET))}`;
+  const thumbPath = thumb ? `/m/t?k=${encodeURIComponent(await signMediaToken(thumb, "t", env.APP_SECRET))}` : "";
+  let startParam = "";
+  if (itemId) {
+    const sig8 = await shortHashHex(`${itemId}:${env.APP_SECRET || ""}`, 8);
+    startParam = `vk_${itemId}_${sig8}`;
+  }
+
+  return jsonResponse(
+    {
+      allowed: true,
+      showAd,
+      adsPerVideo: showAd ? access.adsPerVideo : 0,
+      playPath,
+      thumbPath,
+      startParam,
+      access,
+    },
+    200,
+    { "Cache-Control": "no-store" }
+  );
+}
+
+/* ---------------- ADMIN PANEL API ROUTES ---------------- */
+
+async function handleAdminRoutes(request, url, env) {
+  const reqUser = await resolveRequestUser(request, env);
+  if (!isAdminId(reqUser.tgUserId, env)) {
+    return jsonResponse({ error: "Admin access only" }, 403);
+  }
+  if (!env.DB) {
+    return jsonResponse({ error: "Database not configured" }, 500);
+  }
+  await ensureSchema(env.DB);
+
+  if (url.pathname === "/api/admin/overview" && request.method === "GET") {
+    const settings = await getAppSettings(env.DB);
+    const plans = await getPlans(env.DB);
+    const { results: premiumUsers } = await env.DB.prepare(
+      `SELECT user_id, plan_label, granted_by, granted_at, expires_at FROM premium_users ORDER BY granted_at DESC LIMIT 100`
+    ).all();
+    return jsonResponse(
+      { settings, plans, premiumUsers: premiumUsers || [], istDate: getIstDateStr() },
+      200,
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  if (url.pathname === "/api/admin/settings" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const freeLimit = Math.max(0, Math.min(1000, parseInt(body.free_daily_limit, 10) || 0));
+    const adsPerVideo = Math.max(1, Math.min(10, parseInt(body.ads_per_video, 10) || 1));
+    const supportUsername = String(body.support_username || "").trim().replace(/^@+/, "");
+    const qrCode = String(body.qr_code || "").trim();
+    const adsgramBlockId = String(body.adsgram_block_id || "int-64351").trim() || "int-64351";
+
+    if (qrCode.length > 350000) {
+      return jsonResponse({ error: "QR image too large. Please use a smaller image." }, 400);
+    }
+
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('free_daily_limit', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(String(freeLimit), now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('ads_per_video', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(String(adsPerVideo), now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('support_username', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(supportUsername, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('qr_code', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(qrCode, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('adsgram_block_id', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(adsgramBlockId, now),
+    ]);
+
+    return jsonResponse({ ok: true });
+  }
+
+  if (url.pathname === "/api/admin/plans" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const title = String(body.title || "").trim();
+    const price = String(body.price || "").trim();
+    const durationValue = Math.max(1, parseInt(body.duration_value, 10) || 1);
+    const durationUnit = ["minutes", "days", "weeks", "months"].includes(body.duration_unit)
+      ? body.duration_unit
+      : "days";
+    const description = String(body.description || "").trim();
+
+    if (!title || !price) {
+      return jsonResponse({ error: "Plan title and price are required" }, 400);
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO plans (title, price, duration_value, duration_unit, description, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(title, price, durationValue, durationUnit, description, Date.now())
+      .run();
+
+    const plans = await getPlans(env.DB);
+    return jsonResponse({ ok: true, plans });
+  }
+
+  if (url.pathname === "/api/admin/plans" && request.method === "DELETE") {
+    const id = Number(url.searchParams.get("id") || 0);
+
+    if (!id) return jsonResponse({ error: "Invalid plan ID" }, 400);
+    await env.DB.prepare(`DELETE FROM plans WHERE id = ?`).bind(id).run();
+    const plans = await getPlans(env.DB);
+    return jsonResponse({ ok: true, plans });
+  }
+
+  if (url.pathname === "/api/admin/premium" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const targetUserId = String(body.user_id || "").trim();
+    const durationValue = Math.max(1, parseInt(body.duration_value, 10) || 1);
+    const durationUnit = ["minutes", "days", "weeks", "months"].includes(body.duration_unit)
+      ? body.duration_unit
+      : "days";
+    const planLabel = String(body.plan_label || `${durationValue} ${durationUnit}`).trim();
+
+    if (!/^\d+$/.test(targetUserId)) {
+      return jsonResponse({ error: "Valid numeric Telegram User ID required" }, 400);
+    }
+
+    const now = Date.now();
+    const expiresAt = computeExpiryTimestamp(now, durationValue, durationUnit);
+
+    await env.DB.prepare(
+      `INSERT INTO premium_users (user_id, plan_label, granted_by, granted_at, expires_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         plan_label = excluded.plan_label,
+         granted_by = excluded.granted_by,
+         granted_at = excluded.granted_at,
+         expires_at = excluded.expires_at`
+    )
+      .bind(targetUserId, planLabel, reqUser.tgUserId, now, expiresAt)
+      .run();
+
+    const { results: premiumUsers } = await env.DB.prepare(
+      `SELECT user_id, plan_label, granted_by, granted_at, expires_at FROM premium_users ORDER BY granted_at DESC LIMIT 100`
+    ).all();
+
+    return jsonResponse({ ok: true, premiumUsers: premiumUsers || [], expiresAt });
+  }
+
+  if (url.pathname === "/api/admin/premium" && request.method === "DELETE") {
+    const uid = String(url.searchParams.get("user_id") || "").trim();
+    if (!uid) return jsonResponse({ error: "User ID required" }, 400);
+    await env.DB.prepare(`DELETE FROM premium_users WHERE user_id = ?`).bind(uid).run();
+    const { results: premiumUsers } = await env.DB.prepare(
+      `SELECT user_id, plan_label, granted_by, granted_at, expires_at FROM premium_users ORDER BY granted_at DESC LIMIT 100`
+    ).all();
+    return jsonResponse({ ok: true, premiumUsers: premiumUsers || [] });
+  }
+
+  return jsonResponse({ error: "Not found" }, 404);
+}
+
+/* ---------------- SECURITY: SAME-SITE + DEST + HMAC TOKENS ---------------- */
+
+function isSameSiteRequest(request, url, expectedDest = "") {
+  const secFetchSite = request.headers.get("Sec-Fetch-Site");
+  if (secFetchSite && secFetchSite !== "same-origin") return false;
+
+  const referer = request.headers.get("Referer");
+  if (referer && !referer.startsWith(url.origin + "/") && referer !== url.origin) return false;
+
+  if (!secFetchSite && !referer) return false;
+
+  const dest = request.headers.get("Sec-Fetch-Dest");
+  if (expectedDest === "video" && dest && dest !== "video" && dest !== "audio") return false;
+  if (expectedDest === "image" && dest && dest !== "image") return false;
+
+  return true;
+}
+
+async function shortHashHex(str, len = 16) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, len);
+}
+
+async function getHmacKey(secret) {
+  if (cachedHmacKey) return cachedHmacKey;
+  const raw = secret || "vk-default-internal-secret-key-2026";
+  cachedHmacKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(raw),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+  return cachedHmacKey;
+}
+
+function toBase64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(b64) {
+  const pad = b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4);
+  const bin = atob(pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+async function signPayload(payloadObj, secret) {
+  const b64 = toBase64Url(JSON.stringify(payloadObj));
+  const key = await getHmacKey(secret);
+  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(b64));
+  const sigHex = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `${b64}.${sigHex}`;
+}
+
+async function verifyPayload(token, secret) {
+  if (!token || !token.includes(".")) return null;
+  const [b64, sigHex] = token.split(".");
+  if (!b64 || !sigHex || sigHex.length !== 64) return null;
+  try {
+    const key = await getHmacKey(secret);
+    const sigBytes = new Uint8Array(sigHex.match(/.{2}/g).map((h) => parseInt(h, 16)));
+    const ok = await crypto.subtle.verify("HMAC", key, sigBytes, new TextEncoder().encode(b64));
+    if (!ok) return null;
+    const payload = JSON.parse(fromBase64Url(b64));
+    if (payload.exp && Date.now() > payload.exp) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+async function signMediaToken(targetUrl, type, secret) {
+  return signPayload({ u: targetUrl, t: type, exp: Date.now() + 2 * 60 * 60 * 1000 }, secret);
+}
+
+async function verifyMediaToken(token, expectedType, secret) {
+  const payload = await verifyPayload(token, secret);
+  if (!payload || !payload.u || payload.t !== expectedType) return null;
+  return payload.u;
+}
+
+async function signItemsForClient(items, env, ctx = null, canBypassLimit = false) {
+  const secret = env.APP_SECRET;
+  const unsavedShareLinks = [];
+
+  const signed = await Promise.all(
+    items.map(async (item) => {
+      const thumbPath = item.thumb
+        ? `/m/t?k=${encodeURIComponent(await signMediaToken(item.thumb, "t", secret))}`
+        : "";
+
+      const playPath =
+        canBypassLimit && item.mp4
+          ? `/m/v?k=${encodeURIComponent(await signMediaToken(item.mp4, "v", secret))}`
+          : "";
+
+      const resolvePath =
+        canBypassLimit && !item.mp4 && item.loc
+          ? `/m/r?k=${encodeURIComponent(await signMediaToken(item.loc, "r", secret))}`
+          : "";
+
+      const watchKey = await signPayload(
+        {
+          t: "w",
+          id: item.id || null,
+          loc: item.loc || "",
+          mp4: item.mp4 || "",
+          thumb: item.thumb || "",
+          title: item.title || "Video",
+          desc: (item.desc || "").slice(0, 180),
+          dur: item.duration || 0,
+          exp: Date.now() + 12 * 60 * 60 * 1000,
+        },
+        secret
+      );
+
+      let sharePath = "/";
+      let startParam = "";
+
+      if (item.id) {
+        sharePath = `/v/${item.id}`;
+        const sig8 = await shortHashHex(`${item.id}:${secret || ""}`, 8);
+        startParam = `vk_${item.id}_${sig8}`;
+      } else {
+        const shareTok = await signPayload(
+          {
+            t: "share",
+            title: item.title,
+            desc: (item.desc || "").slice(0, 180),
+            thumb: item.thumb || "",
+            mp4: item.mp4 || "",
+            loc: item.loc || "",
+            dur: item.duration || 0,
+            exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+          },
+          secret
+        );
+        sharePath = `/v/s/${encodeURIComponent(shareTok)}`;
+
+        const code = `vks_${await shortHashHex(item.loc || item.mp4 || item.title, 16)}`;
+        startParam = code;
+        const linkRecord = {
+          code,
+          loc: item.loc || item.mp4 || "",
+          title: item.title || "Video",
+          desc: item.desc || "",
+          thumb: item.thumb || "",
+          mp4: item.mp4 || "",
+          duration: item.duration || 0,
+        };
+        SHARE_MEM.set(code, linkRecord);
+        if (SHARE_MEM.size > 2000) {
+          const firstKey = SHARE_MEM.keys().next().value;
+          SHARE_MEM.delete(firstKey);
+        }
+        unsavedShareLinks.push(linkRecord);
+      }
+
+      return {
+        title: item.title,
+        desc: item.desc || "",
+        duration: item.duration || 0,
+        date: item.date || "",
+        thumbPath,
+        playPath,
+        resolvePath,
+        watchKey,
+        sharePath,
+        startParam,
+      };
+    })
+  );
+
+  if (unsavedShareLinks.length && env.DB) {
+    const p = saveShareLinksToD1(env.DB, unsavedShareLinks).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+  }
+
+  return signed;
+}
+
+/* ---------------- TELEGRAM STARTAPP & SHARED POST RESOLUTION ---------------- */
+
+async function resolveSharedStartParam(startParam, env, canBypassLimit = false) {
+  try {
+    if (!startParam) return null;
+
+    const vkMatch = startParam.match(/^vk_(\d+)_([0-9a-f]{8})$/i);
+    if (vkMatch && env.DB) {
+      const id = Number(vkMatch[1]);
+      const expectedSig = await shortHashHex(`${id}:${env.APP_SECRET || ""}`, 8);
+
+      if (vkMatch[2].toLowerCase() === expectedSig) {
+        await ensureSchema(env.DB);
+        const row = await env.DB.prepare(
+          `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE id = ? LIMIT 1`
+        )
+          .bind(id)
+          .first();
+        if (row) {
+          const [signed] = await signItemsForClient([row], env, null, canBypassLimit);
+          return {
+            ...signed,
+            ogImagePath: row.thumb ? `/og-img/${row.id}.jpg` : "",
+            canonicalPath: `/v/${row.id}`,
+          };
+        }
+      }
+    }
+
+    if (/^vks_[0-9a-f]{16}$/i.test(startParam)) {
+      let row = SHARE_MEM.get(startParam) || null;
+      if (!row && env.DB) {
+        await ensureSchema(env.DB);
+        row = await env.DB.prepare(
+          `SELECT loc, title, description AS desc, thumb, mp4, duration FROM share_links WHERE code = ? LIMIT 1`
+        )
+          .bind(startParam)
+          .first();
+      }
+      if (row) {
+        const [signed] = await signItemsForClient([row], env, null, canBypassLimit);
+        return {
+          ...signed,
+          ogImagePath: "",
+          canonicalPath: "/",
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+async function resolveSharedPostFromPath(pathname, env, canBypassLimit = false) {
+  try {
+    const idMatch = pathname.match(/^\/v\/(\d+)$/);
+    if (idMatch && env.DB) {
+      await ensureSchema(env.DB);
+      const row = await env.DB.prepare(
+        `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE id = ? LIMIT 1`
+      )
+        .bind(Number(idMatch[1]))
+        .first();
+      if (row) {
+        const [signed] = await signItemsForClient([row], env, null, canBypassLimit);
+        return {
+          ...signed,
+          ogImagePath: row.thumb ? `/og-img/${row.id}.jpg` : "",
+          canonicalPath: `/v/${row.id}`,
+        };
+      }
+    }
+
+    if (pathname.startsWith("/v/s/")) {
+      const tok = decodeURIComponent(pathname.slice(5));
+      const data = await verifyPayload(tok, env.APP_SECRET);
+      if (data && data.t === "share") {
+        const item = {
+          loc: data.loc,
+          title: data.title,
+          desc: data.desc || "",
+          thumb: data.thumb || "",
+          mp4: data.mp4 || "",
+          duration: data.dur || 0,
+          date: "",
+        };
+        const [signed] = await signItemsForClient([item], env, null, canBypassLimit);
+        return {
+          ...signed,
+          ogImagePath: item.thumb ? `/og-img/${encodeURIComponent(tok)}.jpg` : "",
+          canonicalPath: pathname,
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+async function handleOgImage(idOrToken, env, ctx) {
+  let thumbUrl = "";
+
+  if (/^\d+$/.test(idOrToken) && env.DB) {
+    try {
+      await ensureSchema(env.DB);
+      const row = await env.DB.prepare(`SELECT thumb FROM videos WHERE id = ? LIMIT 1`)
+        .bind(Number(idOrToken))
+        .first();
+      if (row?.thumb) thumbUrl = row.thumb;
+    } catch {}
+  } else {
+    const data = await verifyPayload(decodeURIComponent(idOrToken), env.APP_SECRET);
+    if (data?.t === "share" && data.thumb) thumbUrl = data.thumb;
+  }
+
+  if (!thumbUrl) return new Response("Not found", { status: 404 });
+
+  const cacheKey = new Request(thumbUrl, { method: "GET" });
+  try {
+    const cached = await caches.default.match(cacheKey);
+    if (cached) return cached;
+  } catch {}
+
+  try {
+    const upstream = await fetch(thumbUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        Referer: "https://viralkand.com/",
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!upstream.ok) return new Response("Not found", { status: 404 });
+
+    const headers = new Headers();
+    headers.set("Content-Type", upstream.headers.get("content-type") || "image/jpeg");
+    headers.set("Cache-Control", "public, max-age=86400");
+    const res = new Response(upstream.body, { status: 200, headers });
+    try {
+      ctx.waitUntil(caches.default.put(cacheKey, res.clone()));
+    } catch {}
+    return res;
+  } catch {
+    return new Response("Not found", { status: 404 });
+  }
+}
+
+/* ---------------- PROTECTED MEDIA PROXIES (FAST STREAMING) ---------------- */
+
+async function handleSignedThumb(url, env, ctx) {
+  const target = await verifyMediaToken(url.searchParams.get("k"), "t", env.APP_SECRET);
+  if (!target) return new Response("Forbidden", { status: 403 });
+
+  const cacheKey = new Request(target, { method: "GET" });
+  try {
+    const cached = await caches.default.match(cacheKey);
+    if (cached) return cached;
+  } catch {}
+
+  try {
+    const upstream = await fetch(target, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        Referer: "https://viralkand.com/",
+      },
+      signal: AbortSignal.timeout(9000),
+    });
+
+    if (!upstream.ok) return new Response("Not found", { status: upstream.status });
+
+    const headers = new Headers();
+    headers.set("Content-Type", upstream.headers.get("content-type") || "image/jpeg");
+    headers.set("Cache-Control", "public, max-age=86400");
+
+    const res = new Response(upstream.body, { status: 200, headers });
+    try {
+      ctx.waitUntil(caches.default.put(cacheKey, res.clone()));
+    } catch {}
+    return res;
+  } catch {
+    return new Response("", { status: 204 });
+  }
+}
+
+async function handleSignedStream(url, request, env) {
+  const target = await verifyMediaToken(url.searchParams.get("k"), "v", env.APP_SECRET);
+  if (!target) return new Response("Forbidden", { status: 403 });
+
+  try {
+    const reqHeaders = {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+      Referer: "https://viralkand.com/",
+      Accept: "*/*",
+      "Accept-Encoding": "identity",
+      Connection: "keep-alive",
+    };
+    const range = request.headers.get("Range");
+    if (range) reqHeaders["Range"] = range;
+    const ifRange = request.headers.get("If-Range");
+    if (ifRange) reqHeaders["If-Range"] = ifRange;
+
+    const upstream = await fetch(target, { headers: reqHeaders });
+    const resHeaders = new Headers();
+    for (const h of ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
+      const val = upstream.headers.get(h);
+      if (val) resHeaders.set(h, val);
+    }
+    if (!resHeaders.has("content-type")) resHeaders.set("content-type", "video/mp4");
+    if (!resHeaders.has("accept-ranges")) resHeaders.set("accept-ranges", "bytes");
+    resHeaders.set("Content-Disposition", "inline");
+    resHeaders.set("X-Content-Type-Options", "nosniff");
+    resHeaders.set("Cache-Control", "private, max-age=3600");
+
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: resHeaders,
+    });
+  } catch {
+    return new Response("Stream unavailable", { status: 502 });
+  }
+}
+
+async function handleSignedResolve(url, env) {
+  const loc = await verifyMediaToken(url.searchParams.get("k"), "r", env.APP_SECRET);
+  if (!loc) return jsonResponse({ error: "Forbidden" }, 403);
+
+  if (env.DB) {
+    try {
+      await ensureSchema(env.DB);
+      const row = await env.DB.prepare(
+        `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE loc = ? LIMIT 1`
+      )
+        .bind(loc)
+        .first();
+      if (row && row.mp4) {
+        const [signed] = await signItemsForClient([row], env, null, true);
+        return jsonResponse({ item: signed });
+      }
+    } catch {}
+  }
+
+  try {
+    const html = await fetchTextLimited(loc, 180000, 6500);
+    const mp4Match = html.match(/https?:\/\/[^"'\s<>\\]+\.mp4(?:\?[^"'\s<>\\]*)?/i);
+    if (!mp4Match) return jsonResponse({ item: null });
+
+    const posterMatch =
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/poster=["']([^"']+)["']/i);
+    const titleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
+
+    const item = {
+      loc,
+      title: titleMatch ? cleanText(titleMatch[1]) : slugToTitle(loc),
+      desc: "",
+      thumb: posterMatch ? posterMatch[1].replace(/\\\//g, "/") : "",
+      mp4: mp4Match[0].replace(/\\\//g, "/"),
+      duration: 0,
+      date: "",
+    };
+
+    if (env.DB) {
+      try {
+        await saveItemsToD1(env.DB, [item], "resolved", "");
+        const saved = await env.DB.prepare(
+          `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE loc = ? LIMIT 1`
+        )
+          .bind(loc)
+          .first();
+        if (saved) item.id = saved.id;
+      } catch {}
+    }
+
+    const [signed] = await signItemsForClient([item], env, null, true);
+    return jsonResponse({ item: signed });
+  } catch {
+    return jsonResponse({ item: null });
+  }
+}
+
+/* ---------------- D1 DATABASE ---------------- */
+
+async function ensureSchema(db) {
+  if (!db || dbSchemaReady) return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS videos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      loc TEXT UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      thumb TEXT,
+      mp4 TEXT NOT NULL,
+      duration INTEGER DEFAULT 0,
+      pub_date TEXT,
+      sitemap_url TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS sync_state (
+      sitemap_url TEXT PRIMARY KEY,
+      lastmod TEXT,
+      synced_at INTEGER NOT NULL,
+      item_count INTEGER DEFAULT 0
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS share_links (
+      code TEXT PRIMARY KEY,
+      loc TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      thumb TEXT,
+      mp4 TEXT,
+      duration INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      price TEXT NOT NULL,
+      duration_value INTEGER NOT NULL,
+      duration_unit TEXT NOT NULL,
+      description TEXT,
+      created_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS premium_users (
+      user_id TEXT PRIMARY KEY,
+      plan_label TEXT,
+      granted_by TEXT,
+      granted_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS watched_videos (
+      user_key TEXT NOT NULL,
+      date_ist TEXT NOT NULL,
+      media_key TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_key, date_ist, media_key)
+    )`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_videos_pub_date ON videos(pub_date)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_videos_duration ON videos(duration)`),
+  ]);
+  dbSchemaReady = true;
+}
+
+async function saveShareLinksToD1(db, links) {
+  if (!db || !links.length) return;
+  await ensureSchema(db);
+  const now = Date.now();
+  const stmts = links.slice(0, 30).map((l) =>
+    db
+      .prepare(
+        `INSERT INTO share_links (code, loc, title, description, thumb, mp4, duration, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(code) DO UPDATE SET
+           mp4 = COALESCE(NULLIF(excluded.mp4, ''), share_links.mp4),
+           thumb = COALESCE(NULLIF(excluded.thumb, ''), share_links.thumb)`
+      )
+      .bind(l.code, l.loc, l.title, l.desc || "", l.thumb || "", l.mp4 || "", l.duration || 0, now)
+  );
+  await db.batch(stmts);
+}
+
+async function saveItemsToD1(db, items, sitemapUrl, lastmod) {
+  if (!db || !items.length) return 0;
+  await ensureSchema(db);
+
+  const now = Date.now();
+  const ROWS_PER_STMT = 10;
+  const STMTS_PER_BATCH = 20;
+
+  const stmts = [];
+  for (let i = 0; i < items.length; i += ROWS_PER_STMT) {
+    const chunk = items.slice(i, i + ROWS_PER_STMT);
+    const placeholders = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+    const params = [];
+
+    for (const item of chunk) {
+      params.push(
+        item.loc || item.mp4,
+        item.title,
+        item.desc || "",
+        item.thumb || "",
+        item.mp4,
+        item.duration || 0,
+        item.date || "",
+        sitemapUrl,
+        now
+      );
+    }
+
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO videos (loc, title, description, thumb, mp4, duration, pub_date, sitemap_url, created_at)
+           VALUES ${placeholders}
+           ON CONFLICT(loc) DO UPDATE SET
+             title = excluded.title,
+             description = excluded.description,
+             thumb = excluded.thumb,
+             mp4 = excluded.mp4,
+             duration = excluded.duration,
+             pub_date = excluded.pub_date,
+             sitemap_url = excluded.sitemap_url`
+        )
+        .bind(...params)
+    );
+  }
+
+  for (let i = 0; i < stmts.length && i < STMTS_PER_BATCH * 25; i += STMTS_PER_BATCH) {
+    await db.batch(stmts.slice(i, i + STMTS_PER_BATCH));
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO sync_state (sitemap_url, lastmod, synced_at, item_count)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(sitemap_url) DO UPDATE SET
+         lastmod = excluded.lastmod,
+         synced_at = excluded.synced_at,
+         item_count = excluded.item_count`
+    )
+    .bind(sitemapUrl, lastmod || "", now, items.length)
+    .run();
+
+  return items.length;
+}
+
+/* ---------------- FAST INITIAL SSR DATA (0ms LOAD) ---------------- */
+
+async function getFastInitialData(url, env, ctx) {
+  const catId = url.searchParams.get("cat") || "";
+  const catConfig = catId ? CATEGORIES.find((c) => c.id === catId) : null;
+  const limit = Number(env.ITEMS_PER_PAGE) || 24;
+
+  if (env.DB) {
+    try {
+      await ensureSchema(env.DB);
+      const { results } = await queryD1Videos(env.DB, "random", catConfig, "", limit);
+      if (results && results.length >= 6) {
+        const signed = await signItemsForClient(results, env, ctx, false);
+        ctx.waitUntil(checkAndRefreshIfStale(env, VIDEO_SITEMAPS, (Number(env.CACHE_TTL_SECONDS) || 600) * 1000));
+        return { category: catConfig ? catConfig.name : "", items: signed };
+      }
+    } catch {}
+  }
+
+  if (MEM_POOL.length > 0) {
+    const picked = shuffleArray(MEM_POOL).slice(0, limit);
+    const signed = await signItemsForClient(picked, env, ctx, false);
+    return { category: catConfig ? catConfig.name : "", items: signed };
+  }
+
+  return null;
+}
+
+/* ---------------- MAIN VIDEOS API ---------------- */
+
+async function handleApiVideos(request, url, env, ctx) {
+  const tab = url.searchParams.get("tab") || "random";
+  const catId = url.searchParams.get("cat") || "";
+  const query = (url.searchParams.get("q") || "").trim();
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || Number(env.ITEMS_PER_PAGE) || 24, 6), 60);
+  const ttlMs = (Number(env.CACHE_TTL_SECONDS) || 600) * 1000;
+
+  const reqUser = await resolveRequestUser(request, env);
+  const access = await getUserAccessState(env.DB, reqUser, env);
+  const canBypassLimit = access.isAdmin || access.isPremium;
+
+  const catConfig = catId ? CATEGORIES.find((c) => c.id === catId) : null;
+  const db = env.DB;
+
+  let rawItems = [];
+
+  if (db) {
+    try {
+      await ensureSchema(db);
+      const { results } = await queryD1Videos(db, tab, catConfig, query, limit);
+      if (results && results.length > 0) {
+        rawItems = results;
+        ctx.waitUntil(checkAndRefreshIfStale(env, VIDEO_SITEMAPS, ttlMs));
+      }
+
+      if (rawItems.length > 0 && rawItems.length < 8 && catConfig && !query) {
+        const { results: extra } = await queryD1Videos(db, tab, null, "", limit - rawItems.length);
+        const seen = new Set(rawItems.map((r) => r.loc));
+        for (const r of extra || []) {
+          if (!seen.has(r.loc)) rawItems.push(r);
+        }
+      }
+    } catch {}
+  }
+
+  if (rawItems.length === 0) {
+    let pool = [];
+    const candidates = shuffleArray(VIDEO_SITEMAPS);
+
+    for (const smUrl of candidates) {
+      try {
+        const items = await getCachedVideoSitemapFast(smUrl, ttlMs);
+        if (items.length) {
+          pool = items;
+          addToMemPool(items);
+          if (db) {
+            ctx.waitUntil(saveItemsToD1(db, items, smUrl, "").catch(() => {}));
+          }
+          break;
+        }
+      } catch {}
+    }
+
+    if (!pool.length && MEM_POOL.length) pool = MEM_POOL;
+
+    let filtered = filterItems(pool, query);
+    if (catConfig && catConfig.keywords?.length && !query) {
+      const kwMatched = filtered.filter((it) => {
+        const hay = (it.title + " " + it.desc + " " + it.loc).toLowerCase();
+        return catConfig.keywords.some((k) => hay.includes(k));
+      });
+      if (kwMatched.length >= 4) filtered = kwMatched;
+    }
+
+    if (tab === "newest") {
+      rawItems = filtered.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, limit);
+    } else if (tab === "longest") {
+      rawItems = filtered.slice().sort((a, b) => (b.duration || 0) - (a.duration || 0)).slice(0, limit);
+    } else {
+      rawItems = shuffleArray(filtered).slice(0, limit);
+    }
+  }
+
+  const signedItems = await signItemsForClient(rawItems, env, ctx, canBypassLimit);
+  return jsonResponse(
+    {
+      tab,
+      category: catConfig ? catConfig.name : "",
+      items: signedItems,
+    },
+    200,
+    { "Cache-Control": "no-store" }
+  );
+}
+
+function addToMemPool(items) {
+  if (!items?.length) return;
+  const seen = new Set(MEM_POOL.map((x) => x.loc));
+  for (const it of items) {
+    if (!seen.has(it.loc)) {
+      MEM_POOL.push(it);
+      seen.add(it.loc);
+    }
+    if (MEM_POOL.length >= 1500) break;
+  }
+}
+
+async function queryD1Videos(db, tab, catConfig, query, limit) {
+  const conditions = [];
+  const params = [];
+
+  if (catConfig && catConfig.keywords?.length) {
+
+    const kwOr = catConfig.keywords.map(() => "(title LIKE ? OR description LIKE ? OR loc LIKE ?)").join(" OR ");
+    conditions.push(`(${kwOr})`);
+    for (const kw of catConfig.keywords) {
+      const pat = `%${kw}%`;
+      params.push(pat, pat, pat);
+    }
+  }
+
+  if (query) {
+    conditions.push("(title LIKE ? OR description LIKE ?)");
+    params.push(`%${query}%`, `%${query}%`);
+  }
+
+  const whereClause = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  let orderClause = "ORDER BY RANDOM()";
+  if (tab === "newest") orderClause = "ORDER BY pub_date DESC, id DESC";
+  else if (tab === "longest") orderClause = "ORDER BY duration DESC, id DESC";
+
+  const sql = `
+    SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date
+    FROM videos
+    ${whereClause}
+    ${orderClause}
+    LIMIT ?
+  `;
+  params.push(limit);
+
+  return db.prepare(sql).bind(...params).all();
+}
+
+/* ---------------- BACKGROUND SYNC LOGIC ---------------- */
+
+async function checkAndRefreshIfStale(env, sitemapUrls, ttlMs) {
+  const db = env.DB;
+  if (!db) return;
+
+  try {
+    const now = Date.now();
+    const { results: states } = await db.prepare(`SELECT sitemap_url, lastmod, synced_at FROM sync_state`).all();
+    const stateMap = new Map(states.map((s) => [s.sitemap_url, s]));
+
+    const needCheck = sitemapUrls.filter((u) => {
+      const st = stateMap.get(u);
+      return !st || now - st.synced_at > ttlMs;
+    });
+
+    if (!needCheck.length) return;
+
+    const liveIndex = await fetchIndexMap();
+    const smUrl = needCheck[0];
+    const st = stateMap.get(smUrl);
+    const liveLastmod = liveIndex.get(smUrl) || "";
+
+    if (!st || !liveLastmod || st.lastmod !== liveLastmod) {
+      const items = await fetchAndParseVideoSitemap(smUrl, 1200000);
+      if (items.length) {
+        addToMemPool(items);
+        await saveItemsToD1(db, items, smUrl, liveLastmod);
+      }
+    } else {
+      await db.prepare(`UPDATE sync_state SET synced_at = ? WHERE sitemap_url = ?`).bind(now, smUrl).run();
+    }
+  } catch {}
+}
+
+async function syncLatestVideoSitemaps(env, force = false) {
+  if (!env.DB) return { ok: false, reason: "D1 binding (DB) not configured" };
+  await ensureSchema(env.DB);
+
+  const liveIndex = await fetchIndexMap();
+  const synced = [];
+
+  for (const smUrl of VIDEO_SITEMAPS) {
+    const row = await env.DB.prepare(`SELECT lastmod FROM sync_state WHERE sitemap_url = ?`).bind(smUrl).first();
+    const liveLastmod = liveIndex.get(smUrl) || "";
+
+    if (force || !row || (liveLastmod && row.lastmod !== liveLastmod)) {
+      const items = await fetchAndParseVideoSitemap(smUrl, 1400000);
+      if (items.length) {
+        addToMemPool(items);
+        const count = await saveItemsToD1(env.DB, items, smUrl, liveLastmod);
+        synced.push({ sitemap: smUrl, count });
+      }
+      if (!force) break;
+    }
+  }
+
+  return { ok: true, synced };
+}
+
+async function fetchIndexMap() {
+  const map = new Map();
+  try {
+    const xml = await fetchTextLimited(SITEMAP_INDEX_URL, 150000, 8000);
+    let pos = 0;
+    while (true) {
+      const start = xml.indexOf("<sitemap>", pos);
+      if (start === -1) break;
+      const end = xml.indexOf("</sitemap>", start);
+      if (end === -1) break;
+      const block = xml.slice(start, end);
+      const loc = extractTag(block, "loc");
+      const lastmod = extractTag(block, "lastmod");
+      if (loc) map.set(loc, lastmod);
+      pos = end + 10;
+    }
+  } catch {}
+  return map;
+}
+
+/* ---------------- STREAMING XML PARSER ---------------- */
+
+async function getCachedVideoSitemapFast(url, ttlMs) {
+  const now = Date.now();
+  const hit = MEM_CACHE.get(url);
+  if (hit && hit.expiresAt > now && hit.items.length) return hit.items;
+  const items = await fetchAndParseVideoSitemap(url, 380000);
+  if (items.length) {
+    MEM_CACHE.set(url, { expiresAt: now + ttlMs, items });
+  }
+  return items;
+}
+
+async function fetchAndParseVideoSitemap(url, maxBytes = 380000) {
+  const xml = await fetchTextLimited(url, maxBytes, 12000);
+  const items = [];
+  let pos = 0;
+
+  while (items.length < 1200) {
+    const start = xml.indexOf("<url>", pos);
+    if (start === -1) break;
+    const end = xml.indexOf("</url>", start);
+    if (end === -1) break;
+
+    const block = xml.slice(start, end);
+    const mp4 = extractTag(block, "video:content_loc");
+
+    if (mp4) {
+      items.push({
+        loc: extractTag(block, "loc") || mp4,
+        title: extractTag(block, "video:title") || "Video",
+        desc: extractTag(block, "video:description") || "",
+        thumb: extractTag(block, "video:thumbnail_loc") || "",
+        mp4,
+        duration: Number(extractTag(block, "video:duration")) || 0,
+        date: extractTag(block, "video:publication_date") || "",
+      });
+    }
+    pos = end + 6;
+  }
+
+  return items;
+}
+
+async function fetchTextLimited(url, maxBytes = 380000, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        Accept: "application/xml, text/xml, text/html, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+      signal: controller.signal,
+    });
+
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.body) return await res.text();
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    let result = "";
+    let totalBytes = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      result += decoder.decode(value, { stream: true });
+      if (totalBytes >= maxBytes) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    result += decoder.decode();
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function slugToTitle(urlStr) {
+  try {
+    const pathname = new URL(urlStr).pathname.replace(/^\/+|\/+$/g, "");
+    const last = pathname.split("/").pop() || "Video";
+    return decodeURIComponent(last)
+      .replace(/[-_]+/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  } catch {
+    return "Video";
+  }
+}
+
+function extractTag(block, tagName) {
+  let searchFrom = 0;
+  const openPrefix = `<${tagName}`;
+  while (true) {
+    const startIdx = block.indexOf(openPrefix, searchFrom);
+    if (startIdx === -1) return "";
+    const nextChar = block[startIdx + openPrefix.length];
+    if (nextChar !== ">" && nextChar !== " " && nextChar !== "\t" && nextChar !== "\n" && nextChar !== "\r") {
+      searchFrom = startIdx + openPrefix.length;
+      continue;
+    }
+    const closeBracket = block.indexOf(">", startIdx);
+    if (closeBracket === -1 || block[closeBracket - 1] === "/") return "";
+    const endTag = `</${tagName}>`;
+    const endIdx = block.indexOf(endTag, closeBracket + 1);
+    if (endIdx === -1) return "";
+    return cleanText(block.slice(closeBracket + 1, endIdx));
+  }
+}
+
+function cleanText(str) {
+  if (!str) return "";
+  if (!str.includes("&") && !str.includes("<![CDATA[")) return str.trim();
+  if (str.startsWith("<![CDATA[")) {
+    str = str.replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/i, "$1");
+  }
+  return str
+    .trim()
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&#39;/g, "'")
+    .replace(/&#8211;/g, "–")
+    .replace(/&#8212;/g, "—")
+    .replace(/&#8216;/g, "‘")
+    .replace(/&#8217;/g, "’");
+}
+
+function filterItems(items, query) {
+  if (!query) return items;
+  const q = query.toLowerCase();
+  return items.filter(
+    (i) => i.title.toLowerCase().includes(q) || (i.desc || "").toLowerCase().includes(q)
+  );
+}
+
+function shuffleArray(arr) {
+  const copy = arr.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function jsonResponse(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...extraHeaders,
+    },
+  });
+}
