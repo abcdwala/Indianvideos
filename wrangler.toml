@@ -1,0 +1,16 @@
+name = "mobimonkey-in"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+CACHE_TTL_SECONDS = "600"
+ITEMS_PER_PAGE = "24"
+APP_SECRET = "vk-secret-change-this-key-2026"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "desihub-stream-db"
+database_id = "ea47a908-ed54-4063-b49e-967898fda427"
