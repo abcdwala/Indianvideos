@@ -1,0 +1,1634 @@
+export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson }) {
+  return `
+    const TG_BOT_URL = "https://t.me/Mmsdaddybot";
+    const TG_MINIAPP_DIRECT = "https://t.me/Mmsdaddybot/viral";
+    const DEFAULT_ADSGRAM_BLOCK = "int-64351";
+
+    const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tgApp) {
+      try {
+        tgApp.ready();
+        tgApp.expand();
+      } catch {}
+    }
+
+    let AdController = null;
+    let currentAdsgramBlockId = "";
+
+    function initAdsgram(blockId) {
+      const bid = (blockId || DEFAULT_ADSGRAM_BLOCK).trim() || DEFAULT_ADSGRAM_BLOCK;
+      if (AdController && currentAdsgramBlockId === bid) return AdController;
+      currentAdsgramBlockId = bid;
+      if (window.Adsgram && typeof window.Adsgram.init === "function") {
+        try {
+          AdController = window.Adsgram.init({ blockId: bid });
+        } catch {
+          AdController = null;
+        }
+      }
+      return AdController;
+    }
+
+    initAdsgram(DEFAULT_ADSGRAM_BLOCK);
+
+    function showAdsgramAd() {
+      const bid = (meState.access && meState.access.adsgramBlockId) || DEFAULT_ADSGRAM_BLOCK;
+      const ctrl = initAdsgram(bid);
+      if (!ctrl) return Promise.resolve({ skipped: true });
+      return ctrl
+        .show()
+        .then((result) => ({ ok: true, result }))
+        .catch((err) => ({ ok: false, err }));
+    }
+
+    async function showAdsgramSequence(count = 1) {
+      const total = Math.max(1, Math.min(10, Number(count) || 1));
+      for (let i = 0; i < total; i++) {
+        if (total > 1) {
+          showToast("📺 Ad " + (i + 1) + " / " + total);
+        }
+        const res = await showAdsgramAd();
+        if (res && res.skipped) break;
+        if (i < total - 1) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+    }
+
+    function getGuestId() {
+      try {
+        let gid = localStorage.getItem("vk_guest_id");
+        if (!gid) {
+          gid = Math.random().toString(36).slice(2) + Date.now().toString(36);
+          localStorage.setItem("vk_guest_id", gid);
+        }
+        return gid;
+      } catch {
+        return "";
+      }
+    }
+
+    function getTelegramUser() {
+      try {
+        if (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user && tgApp.initDataUnsafe.user.id) {
+          const u = tgApp.initDataUnsafe.user;
+          localStorage.setItem("vk_tg_user", JSON.stringify(u));
+          return u;
+        }
+      } catch {}
+
+      try {
+        const p = new URLSearchParams(window.location.search);
+        const qId = p.get("tg_id") || p.get("user_id");
+        if (qId && /^\\d+$/.test(qId)) {
+          const u = {
+            id: Number(qId),
+            first_name: p.get("first_name") || "Telegram User",
+            username: p.get("username") || "",
+          };
+          localStorage.setItem("vk_tg_user", JSON.stringify(u));
+          return u;
+        }
+      } catch {}
+
+      try {
+        const saved = localStorage.getItem("vk_tg_user");
+        if (saved) return JSON.parse(saved);
+      } catch {}
+
+      return null;
+    }
+
+    function tgHeaders(extra = {}) {
+      const h = Object.assign({ "X-Guest-Id": getGuestId() }, extra);
+      const u = getTelegramUser();
+      if (u && u.id) h["X-Tg-User-Id"] = String(u.id);
+      if (tgApp && tgApp.initData) h["X-Tg-Init-Data"] = tgApp.initData;
+      return h;
+    }
+
+    function formatIstTime(ms) {
+      if (!ms) return "";
+      try {
+        return new Date(ms).toLocaleString("en-IN", {
+          timeZone: "Asia/Kolkata",
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true,
+        }) + " IST";
+      } catch {
+        return new Date(ms + 19800000).toISOString().replace("T", " ").slice(0, 16) + " IST";
+      }
+    }
+
+    // Anti-F12 / Anti-Save / Anti-Inspect Keyboard Shortcuts
+    document.addEventListener("contextmenu", (e) => e.preventDefault());
+    document.addEventListener("dragstart", (e) => e.preventDefault());
+    document.addEventListener("keydown", (e) => {
+      const k = (e.key || "").toLowerCase();
+      if (
+        e.key === "F12" ||
+        e.keyCode === 123 ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "i" || k === "j" || k === "c")) ||
+        ((e.ctrlKey || e.metaKey) && (k === "u" || k === "s"))
+      ) {
+        e.preventDefault();
+        return false;
+      }
+      if (e.key === "Escape") {
+        if (adminModal.classList.contains("open")) closeAdminModal();
+        else if (premiumModal.classList.contains("open")) closePremiumModal();
+        else if (catDrawer.classList.contains("open")) closeCatDrawer();
+        else closePlayer();
+      }
+    });
+
+    const TOP_TABS = ${tabsJson};
+    const CATEGORIES = ${catsJson};
+    const INITIAL_DATA = ${initialJson};
+    const SHARED_VIDEO = ${sharedJson};
+
+    const toolbar = document.getElementById("toolbar");
+    const feedSection = document.getElementById("feedSection");
+    const shortsView = document.getElementById("shortsView");
+    const meView = document.getElementById("meView");
+
+    const grid = document.getElementById("videoGrid");
+    const pageTitle = document.getElementById("pageTitle");
+    const statusText = document.getElementById("statusText");
+    const topTabsEl = document.getElementById("topTabs");
+    const catGrid = document.getElementById("catGrid");
+    const catDrawer = document.getElementById("catDrawer");
+    const catBackdrop = document.getElementById("catBackdrop");
+    const catCloseBtn = document.getElementById("catCloseBtn");
+    const catFilterInput = document.getElementById("catFilterInput");
+    const catCountBadge = document.getElementById("catCountBadge");
+    const menuBtn = document.getElementById("menuBtn");
+    const menuBtnLabel = document.getElementById("menuBtnLabel");
+    const adminTopBtn = document.getElementById("adminTopBtn");
+    const searchInput = document.getElementById("searchInput");
+    const moreBtn = document.getElementById("moreBtn");
+    const homeBtn = document.getElementById("homeBtn");
+
+    const premiumModal = document.getElementById("premiumModal");
+    const premiumModalBody = document.getElementById("premiumModalBody");
+    const closePremiumModalBtn = document.getElementById("closePremiumModal");
+
+    const adminModal = document.getElementById("adminModal");
+    const adminModalBody = document.getElementById("adminModalBody");
+    const adminModalBody = document.getElementById("adminModalBody");
+    const closeAdminModalBtn = document.getElementById("closeAdminModal");
+
+    const modal = document.getElementById("playerModal");
+    const videoPlayer = document.getElementById("videoPlayer");
+    const playerPoster = document.getElementById("playerPoster");
+    const bufferingOverlay = document.getElementById("bufferingOverlay");
+    const modalTitle = document.getElementById("modalTitle");
+    const modalDesc = document.getElementById("modalDesc");
+    const shareModalBtn = document.getElementById("shareModalBtn");
+    const fsBtn = document.getElementById("fsBtn");
+    const backModal = document.getElementById("backModal");
+    const toast = document.getElementById("toast");
+
+    const urlParams = new URLSearchParams(window.location.search);
+    let activeNav = "home";
+    let activeTab = "random";
+    let activeCatId = urlParams.get("cat") || "";
+    let searchTimer = null;
+    let loadedItems = [];
+    let currentPlayingItem = null;
+    let toastTimer = null;
+
+    let meState = { access: null, plans: [] };
+    let adminData = { settings: {}, plans: [], premiumUsers: [], istDate: "" };
+    let activeAdminTab = "settings";
+
+    // Shorts state
+    let shortsItems = [];
+    let shortsLoading = false;
+    let shortsMuted = false;
+
+    catCountBadge.textContent = String(CATEGORIES.length);
+
+    function openCatDrawer() {
+      catDrawer.classList.add("open");
+      catBackdrop.classList.add("open");
+      menuBtn.setAttribute("aria-expanded", "true");
+      document.body.style.overflow = "hidden";
+    }
+
+    function closeCatDrawer() {
+      catDrawer.classList.remove("open");
+      catBackdrop.classList.remove("open");
+      menuBtn.setAttribute("aria-expanded", "false");
+      if (!modal.classList.contains("open") && activeNav !== "shorts") {
+        document.body.style.overflow = "";
+      }
+    }
+
+    menuBtn.addEventListener("click", () => {
+      if (catDrawer.classList.contains("open")) closeCatDrawer();
+      else openCatDrawer();
+    });
+    catCloseBtn.addEventListener("click", closeCatDrawer);
+    catBackdrop.addEventListener("click", closeCatDrawer);
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("show"), 2400);
+    }
+
+    function buildShareUrl(item) {
+      if (item && item.startParam) {
+        return TG_BOT_URL + "?startapp=" + encodeURIComponent(item.startParam);
+      }
+      return window.location.origin + ((item && item.sharePath) || "/");
+    }
+
+    async function sharePost(item) {
+      const fullUrl = buildShareUrl(item);
+      try {
+        await navigator.clipboard.writeText(fullUrl);
+        showToast("✓ Telegram Mini App link copied!");
+      } catch {
+        const tmp = document.createElement("input");
+        tmp.value = fullUrl;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand("copy");
+        tmp.remove();
+        showToast("✓ Telegram Mini App link copied!");
+      }
+      if (navigator.share) {
+        navigator.share({ title: item.title, url: fullUrl }).catch(() => {});
+      }
+    }
+
+    /* ---------------- ACCOUNT / ACCESS / WATCH UNLOCK + ADSGRAM ---------------- */
+
+    async function fetchMeState() {
+      try {
+        const res = await fetch("/api/me", { headers: tgHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        meState = data;
+        if (data.access && data.access.adsgramBlockId) {
+          initAdsgram(data.access.adsgramBlockId);
+        }
+        if (data.access && data.access.isAdmin) {
+          adminTopBtn.classList.add("show");
+        }
+        if (activeNav === "me") renderMeProfile();
+      } catch {}
+    }
+
+    function willNeedAdBeforeWatch() {
+      const acc = meState.access;
+      if (!acc) return false;
+      if (acc.isAdmin || acc.isPremium) return false;
+      return (acc.usedToday || 0) >= (acc.freeLimit ?? 5);
+    }
+
+    function getAdsPerVideoCount(overrideCount) {
+      const raw = overrideCount || (meState.access && meState.access.adsPerVideo) || 1;
+      return Math.max(1, Math.min(10, Number(raw) || 1));
+    }
+
+    async function unlockVideoForWatch(item) {
+      if (item.playPath) {
+        return { allowed: true, showAd: false, adsPerVideo: 0, item };
+      }
+      if (!item.watchKey) return { allowed: false };
+
+      try {
+        const res = await fetch("/api/watch", {
+          method: "POST",
+          headers: tgHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ watchKey: item.watchKey }),
+        });
+        const data = await res.json();
+        if (data.access) meState.access = data.access;
+        if (data.plans) meState.plans = data.plans;
+
+        if (!data.allowed) {
+          showToast(data.error || "Video unavailable");
+          return { allowed: false };
+        }
+
+        item.playPath = data.playPath;
+        if (data.thumbPath) item.thumbPath = data.thumbPath;
+        if (data.startParam) item.startParam = data.startParam;
+        return {
+          allowed: true,
+          showAd: Boolean(data.showAd),
+          adsPerVideo: Number(data.adsPerVideo || 1),
+          item,
+        };
+      } catch {
+        return { allowed: false };
+      }
+    }
+
+    function renderPlansAndQrHtml(access, plans) {
+      const container = document.createElement("div");
+
+      const plansBox = document.createElement("div");
+      plansBox.className = "section-box";
+      const pTitle = document.createElement("div");
+      pTitle.className = "section-title";
+      pTitle.textContent = "💎 Premium Plans (100% Ad-Free)";
+      plansBox.appendChild(pTitle);
+
+      if (plans && plans.length) {
+        const pGrid = document.createElement("div");
+        pGrid.className = "plans-grid";
+        plans.forEach((pl) => {
+          const card = document.createElement("div");
+          card.className = "plan-card";
+
+          const top = document.createElement("div");
+          top.className = "plan-top";
+          const t = document.createElement("div");
+          t.className = "plan-title";
+          t.textContent = pl.title;
+          const pr = document.createElement("div");
+          pr.className = "plan-price";
+          pr.textContent = pl.price;
+          top.appendChild(t);
+          top.appendChild(pr);
+
+          const dur = document.createElement("div");
+          dur.className = "plan-dur";
+          dur.textContent = "Validity: " + pl.duration_value + " " + pl.duration_unit;
+
+          card.appendChild(top);
+          card.appendChild(dur);
+          if (pl.description) {
+            const desc = document.createElement("div");
+            desc.className = "plan-desc";
+            desc.textContent = pl.description;
+            card.appendChild(desc);
+          }
+          pGrid.appendChild(card);
+        });
+        plansBox.appendChild(pGrid);
+      } else {
+        const emptyP = document.createElement("div");
+        emptyP.className = "plan-desc";
+        emptyP.textContent = "No plans added yet. Contact Admin Support below.";
+        plansBox.appendChild(emptyP);
+      }
+      container.appendChild(plansBox);
+
+      if (access && access.qrCode) {
+        const qrBox = document.createElement("div");
+        qrBox.className = "section-box";
+        qrBox.style.textAlign = "center";
+        const qTitle = document.createElement("div");
+        qTitle.className = "section-title";
+        qTitle.style.justifyContent = "center";
+        qTitle.textContent = "📱 Scan & Pay QR Code";
+        const qrWrap = document.createElement("div");
+        qrWrap.className = "qr-wrap";
+        const qImg = document.createElement("img");
+        qImg.src = access.qrCode;
+        qImg.alt = "Payment QR Code";
+        qrWrap.appendChild(qImg);
+
+        const qNote = document.createElement("div");
+        qNote.className = "plan-desc";
+        qNote.textContent = "Pay via UPI / QR and send screenshot + your Telegram ID to Admin Support.";
+
+        qrBox.appendChild(qTitle);
+        qrBox.appendChild(qrWrap);
+        qrBox.appendChild(qNote);
+        container.appendChild(qrBox);
+      }
+
+      const supBox = document.createElement("div");
+      supBox.className = "section-box";
+      const sTitle = document.createElement("div");
+      sTitle.className = "section-title";
+      sTitle.textContent = "💬 Admin Support";
+      supBox.appendChild(sTitle);
+
+      const supCard = document.createElement("div");
+      supCard.className = "support-card";
+
+      const supInfo = document.createElement("div");
+      supInfo.className = "support-info";
+      const sLbl = document.createElement("div");
+      sLbl.className = "support-lbl";
+      sLbl.textContent = "Send payment screenshot & Telegram ID to:";
+      const sUname = document.createElement("div");
+      sUname.className = "support-uname";
+      const cleanU = access && access.supportUsername ? access.supportUsername.replace(/^@+/, "") : "";
+      sUname.textContent = cleanU ? "@" + cleanU : "Not set yet";
+      supInfo.appendChild(sLbl);
+      supInfo.appendChild(sUname);
+      supCard.appendChild(supInfo);
+
+      if (cleanU) {
+        const msgBtn = document.createElement("a");
+        msgBtn.className = "btn active";
+        msgBtn.style.textDecoration = "none";
+        msgBtn.href = "https://t.me/" + encodeURIComponent(cleanU);
+        msgBtn.target = "_blank";
+        msgBtn.rel = "noopener noreferrer";
+        msgBtn.textContent = "Message Admin";
+        supCard.appendChild(msgBtn);
+      }
+
+      supBox.appendChild(supCard);
+      container.appendChild(supBox);
+
+      return container;
+    }
+
+    function openPremiumModal(access, plans) {
+      premiumModalBody.innerHTML = "";
+      premiumModalBody.appendChild(renderPlansAndQrHtml(access, plans));
+      premiumModal.classList.add("open");
+    }
+
+    function closePremiumModal() {
+      premiumModal.classList.remove("open");
+    }
+
+    closePremiumModalBtn.addEventListener("click", closePremiumModal);
+    premiumModal.addEventListener("click", (e) => {
+      if (e.target === premiumModal) closePremiumModal();
+    });
+
+    /* ---------------- ADMIN PANEL LOGIC ---------------- */
+
+    function resizeQrImage(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 380;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", 0.85));
+          };
+          img.onerror = reject;
+          img.src = reader.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function openAdminModal() {
+      adminModal.classList.add("open");
+      adminModalBody.innerHTML = '<div class="plan-desc">Loading Admin Panel...</div>';
+      try {
+        const res = await fetch("/api/admin/overview", { headers: tgHeaders() });
+        const data = await res.json();
+        if (!res.ok) {
+          adminModalBody.innerHTML = '<div class="plan-desc">' + (data.error || "Access denied") + "</div>";
+          return;
+        }
+        adminData = data;
+        renderAdminModal();
+      } catch {
+        adminModalBody.innerHTML = '<div class="plan-desc">Failed to load admin data.</div>';
+      }
+    }
+
+    function closeAdminModal() {
+      adminModal.classList.remove("open");
+    }
+
+    adminTopBtn.addEventListener("click", openAdminModal);
+    closeAdminModalBtn.addEventListener("click", closeAdminModal);
+    adminModal.addEventListener("click", (e) => {
+      if (e.target === adminModal) closeAdminModal();
+    });
+
+    function renderAdminModal() {
+      adminModalBody.innerHTML = "";
+
+      const tabsWrap = document.createElement("div");
+      tabsWrap.className = "adm-tabs";
+      const tabDefs = [
+        { id: "settings", label: "⚙️ Settings & Ads" },
+        { id: "plans", label: "💎 Plans (" + (adminData.plans?.length || 0) + ")" },
+        { id: "premium", label: "👑 Give Premium" },
+      ];
+      tabDefs.forEach((td) => {
+        const b = document.createElement("button");
+        b.className = "btn" + (activeAdminTab === td.id ? " active" : "");
+        b.textContent = td.label;
+        b.addEventListener("click", () => {
+          activeAdminTab = td.id;
+          renderAdminModal();
+        });
+        tabsWrap.appendChild(b);
+      });
+      adminModalBody.appendChild(tabsWrap);
+
+      if (activeAdminTab === "settings") {
+        const s = adminData.settings || {};
+        const pane = document.createElement("div");
+        pane.innerHTML =
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Free No-Ad / Day (IST ' +
+          (adminData.istDate || "") +
+          ')</label><input type="number" min="0" max="1000" class="form-input" id="admFreeLimit" value="' +
+          Number(s.free_daily_limit ?? 5) +
+          '"></div>' +
+          '<div class="form-group"><label class="form-label">Ads Per Video (1-10)</label><input type="number" min="1" max="10" class="form-input" id="admAdsPerVideo" value="' +
+          Number(s.ads_per_video ?? 1) +
+          '"></div>' +
+          "</div>" +
+          '<div class="form-group"><label class="form-label">AdsGram Block ID</label><input type="text" class="form-input" id="admAdsgramBlock" value="' +
+          (s.adsgram_block_id || DEFAULT_ADSGRAM_BLOCK).replace(/"/g, "&quot;") +
+          '"></div>' +
+          '<div class="form-group"><label class="form-label">Support Telegram Username (without @)</label><input type="text" class="form-input" id="admSupportUname" placeholder="Mmsdaddy_support" value="' +
+          (s.support_username || "").replace(/"/g, "&quot;") +
+          '"></div>' +
+          '<div class="form-group"><label class="form-label">Upload Payment QR Code Image</label><input type="file" accept="image/*" class="form-input" id="admQrFile"></div>' +
+          '<div class="form-group"><label class="form-label">Or QR Code URL / Data</label><input type="text" class="form-input" id="admQrUrl" placeholder="https://..." value="' +
+          (s.qr_code || "").replace(/"/g, "&quot;") +
+          '"></div>' +
+          '<div id="admQrPreviewWrap" style="text-align:center;margin-bottom:12px;"></div>' +
+          '<div style="display:flex;gap:8px;"><button class="btn active" id="admSaveSettingsBtn" style="flex:1;">💾 Save Settings</button><button class="btn danger" id="admClearQrBtn">Clear QR</button></div>';
+
+        adminModalBody.appendChild(pane);
+
+        const qrInput = document.getElementById("admQrUrl");
+        const qrFile = document.getElementById("admQrFile");
+        const previewWrap = document.getElementById("admQrPreviewWrap");
+
+        function updatePreview() {
+          const val = qrInput.value.trim();
+          previewWrap.innerHTML = val
+            ? '<div class="qr-wrap"><img src="' + val.replace(/"/g, "&quot;") + '" alt="QR Preview"></div>'
+            : '<div class="plan-desc">No QR code set</div>';
+        }
+        updatePreview();
+        qrInput.addEventListener("input", updatePreview);
+
+        qrFile.addEventListener("change", async (e) => {
+          const f = e.target.files && e.target.files[0];
+          if (!f) return;
+          try {
+            const dataUrl = await resizeQrImage(f);
+            qrInput.value = dataUrl;
+            updatePreview();
+            showToast("✓ QR image ready! Click Save Settings");
+          } catch {
+            showToast("Could not read image");
+          }
+        });
+
+        document.getElementById("admClearQrBtn").addEventListener("click", () => {
+          qrInput.value = "";
+          updatePreview();
+        });
+
+        document.getElementById("admSaveSettingsBtn").addEventListener("click", async () => {
+          const payload = {
+            free_daily_limit: document.getElementById("admFreeLimit").value,
+            ads_per_video: document.getElementById("admAdsPerVideo").value,
+            adsgram_block_id: document.getElementById("admAdsgramBlock").value.trim() || DEFAULT_ADSGRAM_BLOCK,
+            support_username: document.getElementById("admSupportUname").value,
+            qr_code: qrInput.value.trim(),
+          };
+          const res = await fetch("/api/admin/settings", {
+            method: "POST",
+            headers: tgHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(payload),
+          });
+          const out = await res.json();
+          if (out.ok) {
+            adminData.settings = {
+              free_daily_limit: String(payload.free_daily_limit),
+              ads_per_video: String(payload.ads_per_video),
+              adsgram_block_id: payload.adsgram_block_id,
+              support_username: payload.support_username.replace(/^@+/, ""),
+              qr_code: payload.qr_code,
+            };
+            initAdsgram(payload.adsgram_block_id);
+            fetchMeState();
+            showToast("✓ Settings Saved!");
+          } else {
+            showToast(out.error || "Save failed");
+          }
+        });
+      }
+
+      if (activeAdminTab === "plans") {
+        const pane = document.createElement("div");
+        pane.innerHTML =
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Plan Title</label><input type="text" class="form-input" id="admPlanTitle" placeholder="Weekly VIP"></div>' +
+          '<div class="form-group"><label class="form-label">Price</label><input type="text" class="form-input" id="admPlanPrice" placeholder="₹99"></div>' +
+          "</div>" +
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Duration Value</label><input type="number" min="1" class="form-input" id="admPlanDurVal" value="7"></div>' +
+          '<div class="form-group"><label class="form-label">Duration Unit</label><select class="form-select" id="admPlanDurUnit"><option value="minutes">Minutes</option><option value="days" selected>Days</option><option value="weeks">Weeks</option><option value="months">Months</option></select></div>' +
+          "</div>" +
+          '<div class="form-group"><label class="form-label">Description (Optional)</label><input type="text" class="form-input" id="admPlanDesc" placeholder="Unlimited Videos • No Ads"></div>' +
+          '<button class="btn active" id="admAddPlanBtn" style="width:100%;">➕ Add Plan</button>' +
+          '<div class="adm-list" id="admPlansList"></div>';
+
+        adminModalBody.appendChild(pane);
+
+        function drawPlansList() {
+          const list = document.getElementById("admPlansList");
+          list.innerHTML = "";
+          if (!adminData.plans || !adminData.plans.length) {
+            list.innerHTML = '<div class="plan-desc">No plans added yet.</div>';
+            return;
+          }
+          adminData.plans.forEach((pl) => {
+            const row = document.createElement("div");
+            row.className = "adm-row";
+            const main = document.createElement("div");
+            main.className = "adm-row-main";
+            main.innerHTML =
+              '<div class="adm-row-title">' +
+              pl.title +
+              " — " +
+              pl.price +
+              '</div><div class="adm-row-sub">' +
+              pl.duration_value +
+              " " +
+              pl.duration_unit +
+              (pl.description ? " • " + pl.description : "") +
+              "</div>";
+            const del = document.createElement("button");
+            del.className = "btn danger";
+            del.textContent = "Delete";
+            del.addEventListener("click", async () => {
+              const r = await fetch("/api/admin/plans?id=" + pl.id, { method: "DELETE", headers: tgHeaders() });
+              const d = await r.json();
+              if (d.ok) {
+                adminData.plans = d.plans;
+                fetchMeState();
+                renderAdminModal();
+                showToast("✓ Plan deleted");
+              }
+            });
+            row.appendChild(main);
+            row.appendChild(del);
+            list.appendChild(row);
+          });
+        }
+        drawPlansList();
+
+        document.getElementById("admAddPlanBtn").addEventListener("click", async () => {
+          const body = {
+            title: document.getElementById("admPlanTitle").value,
+            price: document.getElementById("admPlanPrice").value,
+            duration_value: document.getElementById("admPlanDurVal").value,
+            duration_unit: document.getElementById("admPlanDurUnit").value,
+            description: document.getElementById("admPlanDesc").value,
+          };
+          const r = await fetch("/api/admin/plans", {
+            method: "POST",
+            headers: tgHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(body),
+          });
+          const d = await r.json();
+          if (d.ok) {
+            adminData.plans = d.plans;
+            fetchMeState();
+            renderAdminModal();
+            showToast("✓ Plan Added!");
+          } else {
+            showToast(d.error || "Failed");
+          }
+        });
+      }
+
+      if (activeAdminTab === "premium") {
+        const pane = document.createElement("div");
+        let planOpts = '<option value="">-- Custom Duration --</option>';
+        (adminData.plans || []).forEach((pl, idx) => {
+          planOpts += '<option value="' + idx + '">' + pl.title + " (" + pl.duration_value + " " + pl.duration_unit + ")</option>";
+        });
+
+        pane.innerHTML =
+          '<div class="form-group"><label class="form-label">User Telegram ID</label><input type="text" inputmode="numeric" class="form-input" id="admPremUid" placeholder="e.g. 123456789"></div>' +
+          '<div class="form-group"><label class="form-label">Quick Select Plan (Optional)</label><select class="form-select" id="admPremPlanSelect">' +
+          planOpts +
+          "</select></div>" +
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Duration Value</label><input type="number" min="1" class="form-input" id="admPremDurVal" value="7"></div>' +
+          '<div class="form-group"><label class="form-label">Duration Unit</label><select class="form-select" id="admPremDurUnit"><option value="minutes">Minutes</option><option value="days" selected>Days</option><option value="weeks">Weeks</option><option value="months">Months</option></select></div>' +
+          "</div>" +
+          '<div class="form-group"><label class="form-label">Plan Label</label><input type="text" class="form-input" id="admPremLabel" value="7 Days VIP"></div>' +
+          '<button class="btn active" id="admGrantPremBtn" style="width:100%;">✅ Activate No-Ad Premium (IST Auto-Expire)</button>' +
+          '<div class="adm-list" id="admPremList"></div>';
+
+        adminModalBody.appendChild(pane);
+
+        const sel = document.getElementById("admPremPlanSelect");
+        sel.addEventListener("change", () => {
+          if (sel.value === "") return;
+          const pl = adminData.plans[Number(sel.value)];
+          if (!pl) return;
+          document.getElementById("admPremDurVal").value = pl.duration_value;
+          document.getElementById("admPremDurUnit").value = pl.duration_unit;
+          document.getElementById("admPremLabel").value = pl.title;
+        });
+
+        function drawPremList() {
+          const list = document.getElementById("admPremList");
+          list.innerHTML = "";
+          if (!adminData.premiumUsers || !adminData.premiumUsers.length) {
+            list.innerHTML = '<div class="plan-desc">No premium users yet.</div>';
+            return;
+          }
+          const now = Date.now();
+          adminData.premiumUsers.forEach((u) => {
+            const isActive = Number(u.expires_at) > now;
+            const row = document.createElement("div");
+            row.className = "adm-row";
+            const main = document.createElement("div");
+            main.className = "adm-row-main";
+            main.innerHTML =
+              '<div class="adm-row-title">ID: ' +
+              u.user_id +
+              " • " +
+              (u.plan_label || "Premium") +
+              '</div><div class="adm-row-sub"><span class="' +
+              (isActive ? "badge-exp-ok" : "badge-exp-no") +
+              '">' +
+              (isActive ? "ACTIVE" : "EXPIRED") +
+              "</span> • Exp: " +
+              formatIstTime(Number(u.expires_at)) +
+              "</div>";
+            const rev = document.createElement("button");
+            rev.className = "btn danger";
+            rev.textContent = "Remove";
+            rev.addEventListener("click", async () => {
+              const r = await fetch("/api/admin/premium?user_id=" + encodeURIComponent(u.user_id), {
+                method: "DELETE",
+                headers: tgHeaders(),
+              });
+              const d = await r.json();
+              if (d.ok) {
+                adminData.premiumUsers = d.premiumUsers;
+                drawPremList();
+                fetchMeState();
+                showToast("✓ Premium removed");
+              }
+            });
+            row.appendChild(main);
+            row.appendChild(rev);
+            list.appendChild(row);
+          });
+        }
+        drawPremList();
+
+        document.getElementById("admGrantPremBtn").addEventListener("click", async () => {
+          const body = {
+            user_id: document.getElementById("admPremUid").value.trim(),
+            duration_value: document.getElementById("admPremDurVal").value,
+            duration_unit: document.getElementById("admPremDurUnit").value,
+            plan_label: document.getElementById("admPremLabel").value.trim(),
+          };
+          const r = await fetch("/api/admin/premium", {
+            method: "POST",
+            headers: tgHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(body),
+          });
+          const d = await r.json();
+          if (d.ok) {
+            adminData.premiumUsers = d.premiumUsers;
+            drawPremList();
+            fetchMeState();
+            showToast("✓ Premium activated until " + formatIstTime(d.expiresAt));
+          } else {
+            showToast(d.error || "Failed");
+          }
+        });
+      }
+    }
+
+    /* ---------------- 4-TAB BAR (HOME / TRENDING / SHORTS / ME) ---------------- */
+
+    function pauseAllShorts() {
+      shortsView.querySelectorAll("video").forEach((v) => {
+        try { v.pause(); } catch {}
+      });
+    }
+
+    function switchNav(nav) {
+      activeNav = nav;
+      document.querySelectorAll("[data-nav]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.nav === nav);
+      });
+
+      document.body.classList.toggle("shorts-mode", nav === "shorts");
+      toolbar.classList.toggle("hidden", nav === "shorts" || nav === "me");
+      feedSection.classList.toggle("hidden", nav === "shorts" || nav === "me");
+      shortsView.classList.toggle("active", nav === "shorts");
+      meView.classList.toggle("active", nav === "me");
+
+      if (nav !== "shorts") pauseAllShorts();
+
+      if (nav === "home") {
+        if (activeTab === "newest" && !activeCatId) {
+          activeTab = "random";
+          updateActiveButtons();
+        }
+        loadContent(false);
+      } else if (nav === "trending") {
+        activeTab = "newest";
+        activeCatId = "";
+        updateActiveButtons();
+        loadContent(false);
+      } else if (nav === "shorts") {
+        if (shortsItems.length === 0) {
+          loadMoreShorts();
+        } else {
+          playVisibleShort();
+        }
+      } else if (nav === "me") {
+        renderMeProfile();
+        fetchMeState();
+      }
+    }
+
+    document.querySelectorAll("[data-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => switchNav(btn.dataset.nav));
+    });
+
+    /* ---------------- INSTAGRAM-STYLE SHORTS PLAYER ---------------- */
+
+    const shortsObserver = new IntersectionObserver(
+      (entries) => {
+        if (activeNav !== "shorts") return;
+        entries.forEach((entry) => {
+          const slide = entry.target;
+          const vid = slide.querySelector("video");
+          if (!vid) return;
+
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+            activateShortSlide(slide);
+          } else {
+            vid.pause();
+          }
+        });
+      },
+      { root: shortsView, threshold: [0.6] }
+    );
+
+    function preloadNextShort(nextIdx) {
+      const nextSlide = shortsView.querySelector('.short-slide[data-idx="' + nextIdx + '"]');
+      const nextItem = shortsItems[nextIdx];
+      if (!nextSlide || !nextItem || !nextItem.playPath) return;
+      const nextVid = nextSlide.querySelector("video");
+      if (nextVid) {
+        nextVid.preload = "auto";
+        if (nextVid.getAttribute("src") !== nextItem.playPath) {
+          nextVid.src = nextItem.playPath;
+        }
+      }
+    }
+
+    async function activateShortSlide(slide) {
+      const idx = Number(slide.dataset.idx);
+      const item = shortsItems[idx];
+      const vid = slide.querySelector("video");
+      if (!item || !vid) return;
+
+      shortsView.querySelectorAll("video").forEach((other) => {
+        if (other !== vid) other.pause();
+      });
+
+      if (!item.playPath) {
+        slide.classList.add("loading");
+        const needsAdNow = willNeedAdBeforeWatch();
+        let res;
+        if (needsAdNow) {
+          const [, unlockRes] = await Promise.all([
+            showAdsgramSequence(getAdsPerVideoCount()),
+            unlockVideoForWatch(item),
+          ]);
+          res = unlockRes;
+        } else {
+          res = await unlockVideoForWatch(item);
+          if (res.allowed && res.showAd) {
+            await showAdsgramSequence(getAdsPerVideoCount(res.adsPerVideo));
+          }
+        }
+        slide.classList.remove("loading");
+        if (!res || !res.allowed) {
+          slide.classList.add("paused");
+          return;
+        }
+      }
+
+      if (item.playPath) {
+        vid.preload = "auto";
+        if (vid.getAttribute("src") !== item.playPath) {
+          vid.src = item.playPath;
+        }
+      }
+
+      vid.muted = shortsMuted;
+      try {
+        await vid.play();
+        slide.classList.remove("paused");
+      } catch {
+        vid.muted = true;
+        shortsMuted = true;
+        updateShortsMuteIcons();
+        vid.play().catch(() => {});
+        slide.classList.remove("paused");
+      }
+
+      preloadNextShort(idx + 1);
+      preloadNextShort(idx + 2);
+
+      if (idx >= shortsItems.length - 3) {
+        loadMoreShorts();
+      }
+    }
+
+    function playVisibleShort() {
+      const first = shortsView.querySelector(".short-slide");
+      if (first) activateShortSlide(first);
+    }
+
+    function updateShortsMuteIcons() {
+      shortsView.querySelectorAll(".short-mute-btn").forEach((b) => {
+        b.textContent = shortsMuted ? "🔇" : "🔊";
+      });
+    }
+
+    function createShortSlide(item, idx) {
+      const slide = document.createElement("div");
+      slide.className = "short-slide";
+      slide.dataset.idx = String(idx);
+
+      const vid = document.createElement("video");
+      vid.className = "short-video";
+      vid.playsInline = true;
+      vid.loop = true;
+      vid.preload = item.playPath && idx < 2 ? "auto" : "metadata";
+      if (item.thumbPath) vid.poster = item.thumbPath;
+      if (item.playPath) vid.src = item.playPath;
+      vid.setAttribute("oncontextmenu", "return false;");
+
+      vid.addEventListener("waiting", () => slide.classList.add("loading"));
+      vid.addEventListener("playing", () => slide.classList.remove("loading", "paused"));
+      vid.addEventListener("canplay", () => slide.classList.remove("loading"));
+
+      vid.addEventListener("click", async () => {
+        if (!item.playPath) {
+          await activateShortSlide(slide);
+          return;
+        }
+        if (vid.paused) {
+          vid.play().catch(() => {});
+          slide.classList.remove("paused");
+        } else {
+          vid.pause();
+          slide.classList.add("paused");
+        }
+      });
+
+      const scrim = document.createElement("div");
+      scrim.className = "short-scrim";
+
+      const playBadge = document.createElement("div");
+      playBadge.className = "short-play-badge";
+      playBadge.textContent = "▶";
+
+      const spinWrap = document.createElement("div");
+      spinWrap.className = "short-spinner";
+      spinWrap.innerHTML = '<div class="spinner"></div>';
+
+      const actions = document.createElement("div");
+      actions.className = "short-actions";
+
+      const muteBtn = document.createElement("button");
+      muteBtn.className = "short-act-btn short-mute-btn";
+      muteBtn.title = "Mute / Unmute";
+      muteBtn.textContent = shortsMuted ? "🔇" : "🔊";
+      muteBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        shortsMuted = !shortsMuted;
+        vid.muted = shortsMuted;
+        updateShortsMuteIcons();
+      });
+
+      const shareBtn = document.createElement("button");
+      shareBtn.className = "short-act-btn";
+      shareBtn.title = "Share";
+      shareBtn.textContent = "🔗";
+      shareBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        sharePost(item);
+      });
+
+      const expandBtn = document.createElement("button");
+      expandBtn.className = "short-act-btn";
+      expandBtn.title = "Full Player";
+      expandBtn.textContent = "⛶";
+      expandBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        vid.pause();
+        openItem(item);
+      });
+
+      actions.appendChild(muteBtn);
+      actions.appendChild(shareBtn);
+      actions.appendChild(expandBtn);
+
+      const info = document.createElement("div");
+      info.className = "short-info";
+
+      const title = document.createElement("div");
+      title.className = "short-title";
+      title.textContent = item.title;
+
+      const sub = document.createElement("div");
+      sub.className = "short-sub";
+      const dur = formatDuration(item.duration);
+      sub.textContent = (dur ? dur + " • " : "") + (item.date ? new Date(item.date).toLocaleDateString() : "ViralKand Shorts");
+
+      info.appendChild(title);
+      info.appendChild(sub);
+
+      slide.appendChild(vid);
+      slide.appendChild(scrim);
+      slide.appendChild(playBadge);
+      slide.appendChild(spinWrap);
+      slide.appendChild(actions);
+      slide.appendChild(info);
+
+      return slide;
+    }
+
+    async function loadMoreShorts() {
+      if (shortsLoading) return;
+      shortsLoading = true;
+      try {
+        const res = await fetch("/api/videos?tab=random&limit=12&_t=" + Date.now(), { headers: tgHeaders() });
+        const data = await res.json();
+        const items = data.items || [];
+        items.forEach((item) => {
+          const idx = shortsItems.length;
+          shortsItems.push(item);
+          const slide = createShortSlide(item, idx);
+          shortsView.appendChild(slide);
+          shortsObserver.observe(slide);
+        });
+      } catch {}
+      shortsLoading = false;
+    }
+
+    /* ---------------- ME PROFILE + PLANS + QR + SUPPORT ---------------- */
+
+    function renderMeProfile() {
+      const user = getTelegramUser();
+      const access = meState.access || {};
+      const plans = meState.plans || [];
+
+      const fullName = user ? [user.first_name, user.last_name].filter(Boolean).join(" ") || "Telegram User" : "Guest User";
+      const initials = fullName.trim().slice(0, 1).toUpperCase() || "T";
+      const usernameText = user && user.username ? "@" + user.username : user ? "Telegram Member" : "Not opened in Telegram";
+      const tgIdText = user && user.id ? String(user.id) : "Not Detected";
+
+      meView.innerHTML = "";
+      const card = document.createElement("div");
+      card.className = "me-card";
+
+      const avatar = document.createElement("div");
+      avatar.className = "me-avatar";
+      if (user && user.photo_url) {
+        const img = document.createElement("img");
+        img.src = user.photo_url;
+        img.alt = fullName;
+        avatar.appendChild(img);
+      } else {
+        avatar.textContent = initials;
+      }
+
+      const nameEl = document.createElement("div");
+      nameEl.className = "me-name";
+      nameEl.textContent = fullName;
+
+      const unameEl = document.createElement("div");
+      unameEl.className = "me-username";
+      unameEl.textContent = usernameText;
+
+      const badge = document.createElement("div");
+      if (access.isAdmin) {
+        badge.className = "status-badge admin";
+        badge.textContent = "👑 ADMIN • NO ADS • UNLIMITED";
+      } else if (access.isPremium && access.premium) {
+        badge.className = "status-badge premium";
+        badge.textContent = "💎 " + access.premium.planLabel + " • NO ADS • Exp: " + formatIstTime(access.premium.expiresAt);
+      } else {
+        badge.className = "status-badge free";
+        badge.textContent = "🆓 FREE PLAN (AD + UNLIMITED)";
+      }
+
+      const idBox = document.createElement("div");
+      idBox.className = "me-id-box";
+
+      const idLeft = document.createElement("div");
+      const idLbl = document.createElement("div");
+      idLbl.className = "me-id-label";
+      idLbl.textContent = "Telegram User ID";
+      const idVal = document.createElement("div");
+      idVal.className = "me-id-val";
+      idVal.textContent = tgIdText;
+      idLeft.appendChild(idLbl);
+      idLeft.appendChild(idVal);
+      idBox.appendChild(idLeft);
+
+      if (user && user.id) {
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "btn active";
+        copyBtn.textContent = "Copy ID";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(String(user.id));
+            showToast("✓ Telegram ID copied!");
+          } catch {}
+        });
+        idBox.appendChild(copyBtn);
+      }
+
+      card.appendChild(avatar);
+      card.appendChild(nameEl);
+      card.appendChild(unameEl);
+      card.appendChild(badge);
+      card.appendChild(idBox);
+
+      if (access.isAdmin) {
+        const admBtn = document.createElement("button");
+        admBtn.className = "btn active";
+        admBtn.style.width = "100%";
+        admBtn.style.marginTop = "12px";
+        admBtn.style.padding = "10px";
+        admBtn.textContent = "⚙️ Open Admin Panel";
+        admBtn.addEventListener("click", openAdminModal);
+        card.appendChild(admBtn);
+      } else if (!access.isPremium && typeof access.freeLimit === "number") {
+        const used = access.usedToday || 0;
+        const lim = access.freeLimit;
+        const adsCnt = getAdsPerVideoCount(access.adsPerVideo);
+        const pct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 100;
+        const uBox = document.createElement("div");
+        uBox.className = "usage-box";
+        uBox.innerHTML =
+          '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' +
+          used +
+          " / " +
+          lim +
+          '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' +
+          pct +
+          '%"></div></div><div class="usage-sub">After ' +
+          lim +
+          " free no-ad videos, watch " +
+          adsCnt +
+          " ad" +
+          (adsCnt > 1 ? "s" : "") +
+          " per video for unlimited access — or buy Premium below for 100% Ad-Free! (Resets 12:00 AM IST • " +
+          (access.dateIst || "IST") +
+          ")</div>";
+        card.appendChild(uBox);
+      }
+
+      if (!user || !user.id) {
+        const openTgBtn = document.createElement("a");
+        openTgBtn.className = "btn active";
+        openTgBtn.style.display = "inline-block";
+        openTgBtn.style.marginTop = "14px";
+        openTgBtn.style.textDecoration = "none";
+        openTgBtn.href = TG_MINIAPP_DIRECT;
+        openTgBtn.target = "_blank";
+        openTgBtn.rel = "noopener noreferrer";
+        openTgBtn.textContent = "Open in Telegram Mini App";
+        card.appendChild(openTgBtn);
+      }
+
+      meView.appendChild(card);
+      meView.appendChild(renderPlansAndQrHtml(access, plans));
+    }
+
+    /* ---------------- SORT TABS & CATEGORY DRAWER ---------------- */
+
+    TOP_TABS.forEach((tab) => {
+      const btn = document.createElement("button");
+      btn.className = "btn" + (tab.id === activeTab ? " active" : "");
+      btn.textContent = tab.name;
+      btn.dataset.tab = tab.id;
+      btn.addEventListener("click", () => {
+        activeTab = tab.id;
+        updateActiveButtons();
+        loadContent(false);
+      });
+      topTabsEl.appendChild(btn);
+    });
+
+    function buildCategoryItem(id, name) {
+      const btn = document.createElement("button");
+      btn.className = "cat-item" + (activeCatId === id ? " active" : "");
+      btn.dataset.cat = id;
+
+      const left = document.createElement("span");
+      left.className = "cat-item-left";
+      const dot = document.createElement("span");
+      dot.className = "cat-item-dot";
+      const label = document.createElement("span");
+      label.className = "cat-item-name";
+      label.textContent = name;
+      left.appendChild(dot);
+      left.appendChild(label);
+
+      const arrow = document.createElement("span");
+      arrow.className = "cat-item-arrow";
+      arrow.textContent = "›";
+
+      btn.appendChild(left);
+      btn.appendChild(arrow);
+      btn.addEventListener("click", () => {
+        selectCategory(id);
+        closeCatDrawer();
+      });
+      return btn;
+    }
+
+    function renderCategoryList(filterText = "") {
+      catGrid.innerHTML = "";
+      const q = filterText.trim().toLowerCase();
+
+      if (!q || "home all videos".includes(q)) {
+        catGrid.appendChild(buildCategoryItem("", "Home • All Videos"));
+      }
+
+      let count = 0;
+      CATEGORIES.forEach((cat) => {
+        if (!q || cat.name.toLowerCase().includes(q)) {
+          catGrid.appendChild(buildCategoryItem(cat.id, cat.name));
+          count++;
+        }
+      });
+
+      if (count === 0 && q && !"home all videos".includes(q)) {
+        const empty = document.createElement("div");
+        empty.className = "cat-empty";
+        empty.textContent = "No matching category found";
+        catGrid.appendChild(empty);
+      }
+    }
+
+    catFilterInput.addEventListener("input", () => {
+      renderCategoryList(catFilterInput.value);
+    });
+
+    function selectCategory(catId) {
+      activeCatId = catId;
+      if (activeNav === "shorts" || activeNav === "me") {
+        activeNav = "home";
+        document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === "home"));
+        document.body.classList.remove("shorts-mode");
+        toolbar.classList.remove("hidden");
+        feedSection.classList.remove("hidden");
+        shortsView.classList.remove("active");
+        meView.classList.remove("active");
+        pauseAllShorts();
+      }
+      updateActiveButtons();
+      loadContent(false);
+    }
+
+    function updateActiveButtons() {
+      document.querySelectorAll("[data-tab]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === activeTab);
+      });
+      document.querySelectorAll("[data-cat]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.cat === activeCatId);
+      });
+      const activeCatObj = CATEGORIES.find((c) => c.id === activeCatId);
+      menuBtn.classList.toggle("has-cat", Boolean(activeCatObj));
+      menuBtnLabel.textContent = activeCatObj ? activeCatObj.name : "Categories";
+    }
+
+    renderCategoryList();
+    updateActiveButtons();
+
+    /* ---------------- GRID FEED & FAST CINEMA PLAYER ---------------- */
+
+    function showSkeletons(count = 12) {
+      grid.innerHTML = "";
+      for (let i = 0; i < count; i++) {
+        const sk = document.createElement("div");
+        sk.className = "skeleton";
+        sk.innerHTML = '<div class="skel-thumb"></div><div class="skel-line"></div><div class="skel-line short"></div>';
+        grid.appendChild(sk);
+      }
+    }
+
+    function formatDuration(sec) {
+      if (!sec || sec <= 0) return "";
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    }
+
+    function tryPlayModalVideo() {
+      videoPlayer.muted = false;
+      videoPlayer.play().catch(() => {
+        videoPlayer.muted = true;
+        videoPlayer.play().then(() => {
+          showToast("🔊 Tap video to unmute");
+        }).catch(() => {});
+      });
+    }
+
+    function playInModal(item) {
+      currentPlayingItem = item;
+      modalTitle.textContent = item.title;
+      modalDesc.textContent = item.desc || "";
+      playerPoster.src = item.thumbPath || "";
+      playerPoster.classList.remove("hidden");
+      bufferingOverlay.classList.add("show");
+      videoPlayer.poster = item.thumbPath || "";
+      videoPlayer.preload = "auto";
+      videoPlayer.src = item.playPath;
+      modal.classList.add("open");
+      document.body.style.overflow = "hidden";
+      if (item.sharePath && !tgApp) {
+        try { history.replaceState(null, "", item.sharePath); } catch {}
+      }
+      tryPlayModalVideo();
+    }
+
+    videoPlayer.addEventListener("waiting", () => bufferingOverlay.classList.add("show"));
+    videoPlayer.addEventListener("canplay", () => {
+      playerPoster.classList.add("hidden");
+      bufferingOverlay.classList.remove("show");
+    });
+    videoPlayer.addEventListener("loadeddata", () => {
+      playerPoster.classList.add("hidden");
+      bufferingOverlay.classList.remove("show");
+    });
+    videoPlayer.addEventListener("playing", () => {
+      playerPoster.classList.add("hidden");
+      bufferingOverlay.classList.remove("show");
+    });
+    videoPlayer.addEventListener("error", () => {
+      if (!videoPlayer.getAttribute("src")) return;
+      bufferingOverlay.classList.remove("show");
+    });
+
+    async function openItem(item) {
+      if (item.playPath) {
+        playInModal(item);
+        return;
+      }
+
+      const needsAdNow = willNeedAdBeforeWatch();
+      let res;
+
+      if (needsAdNow) {
+        const [, unlockRes] = await Promise.all([
+          showAdsgramSequence(getAdsPerVideoCount()),
+          unlockVideoForWatch(item),
+        ]);
+        res = unlockRes;
+      } else {
+        currentPlayingItem = item;
+        modalTitle.textContent = item.title;
+        modalDesc.textContent = "";
+        playerPoster.src = item.thumbPath || "";
+        playerPoster.classList.remove("hidden");
+        videoPlayer.removeAttribute("src");
+        videoPlayer.load();
+        bufferingOverlay.classList.add("show");
+        modal.classList.add("open");
+        document.body.style.overflow = "hidden";
+
+        res = await unlockVideoForWatch(item);
+        if (res && res.allowed && res.showAd) {
+          closePlayer();
+          await showAdsgramSequence(getAdsPerVideoCount(res.adsPerVideo));
+        }
+      }
+
+      if (res && res.allowed && item.playPath) {
+        playInModal(item);
+      } else {
+        closePlayer();
+      }
+    }
+    function closePlayer() {
+      modal.classList.remove("open");
+      bufferingOverlay.classList.remove("show");
+      playerPoster.classList.remove("hidden");
+      videoPlayer.pause();
+      videoPlayer.removeAttribute("src");
+      videoPlayer.load();
+      currentPlayingItem = null;
+      if (!catDrawer.classList.contains("open") && activeNav !== "shorts") {
+        document.body.style.overflow = "";
+      }
+      try {
+        if (window.location.pathname.startsWith("/v/")) {
+          history.replaceState(null, "", "/");
+        }
+      } catch {}
+    }
+
+    shareModalBtn.addEventListener("click", () => {
+      if (currentPlayingItem) sharePost(currentPlayingItem);
+    });
+
+    fsBtn.addEventListener("click", () => {
+      if (videoPlayer.requestFullscreen) videoPlayer.requestFullscreen().catch(() => {});
+      else if (videoPlayer.webkitEnterFullscreen) videoPlayer.webkitEnterFullscreen();
+    });
+
+    function createCard(item) {
+      const card = document.createElement("article");
+      card.className = "card";
+
+      const thumbWrap = document.createElement("div");
+      thumbWrap.className = "thumb-wrap";
+      thumbWrap.addEventListener("click", () => openItem(item));
+
+      if (item.thumbPath) {
+        const img = document.createElement("img");
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.draggable = false;
+        img.alt = item.title;
+        img.src = item.thumbPath;
+        thumbWrap.appendChild(img);
+      }
+
+      const playCircle = document.createElement("div");
+      playCircle.className = "play-circle";
+      playCircle.textContent = "▶";
+      thumbWrap.appendChild(playCircle);
+
+      const durText = formatDuration(item.duration);
+      if (durText) {
+        const dur = document.createElement("span");
+        dur.className = "duration";
+        dur.textContent = durText;
+        thumbWrap.appendChild(dur);
+      }
+
+      const body = document.createElement("div");
+      body.className = "card-body";
+
+      const title = document.createElement("div");
+      title.className = "card-title";
+      title.textContent = item.title;
+      title.addEventListener("click", () => openItem(item));
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "card-meta-row";
+
+      const meta = document.createElement("span");
+      meta.className = "card-meta";
+      meta.textContent = item.date ? new Date(item.date).toLocaleDateString() : "HD Video";
+
+      const shareBtn = document.createElement("button");
+      shareBtn.className = "share-mini";
+      shareBtn.textContent = "🔗 Share";
+      shareBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        sharePost(item);
+      });
+
+      metaRow.appendChild(meta);
+      metaRow.appendChild(shareBtn);
+
+      body.appendChild(title);
+      body.appendChild(metaRow);
+      card.appendChild(thumbWrap);
+      card.appendChild(body);
+      return card;
+    }
+
+    function renderItems(items, categoryName, append) {
+      if (!append) grid.innerHTML = "";
+      items.forEach((item) => {
+        loadedItems.push(item);
+        grid.appendChild(createCard(item));
+      });
+      const heading =
+        activeNav === "trending"
+          ? "Trending • Latest Videos"
+          : categoryName || (TOP_TABS.find((t) => t.id === activeTab)?.name || "Trending") + " Videos";
+      pageTitle.textContent = heading;
+      statusText.textContent = loadedItems.length + " videos";
+    }
+
+    async function loadContent(append = false, retryAttempt = 0) {
+      if (!append && retryAttempt === 0) {
+        loadedItems = [];
+        showSkeletons(12);
+        statusText.textContent = "Loading...";
+      }
+
+      const q = encodeURIComponent(searchInput.value.trim());
+      const apiUrl =
+        "/api/videos?tab=" +
+        encodeURIComponent(activeTab) +
+        "&cat=" +
+        encodeURIComponent(activeCatId) +
+        "&q=" +
+        q +
+        "&limit=24&_t=" +
+        Date.now();
+
+      try {
+        const res = await fetch(apiUrl, { headers: tgHeaders() });
+        if (!res.ok) throw new Error("retry");
+        const data = await res.json();
+        const items = data.items || [];
+
+        if (!items.length && retryAttempt < 2) {
+          setTimeout(() => loadContent(append, retryAttempt + 1), 400);
+          return;
+        }
+
+        renderItems(items, data.category, append);
+      } catch {
+        if (retryAttempt < 2) {
+          setTimeout(() => loadContent(append, retryAttempt + 1), 500);
+        } else if (!append) {
+          grid.innerHTML = "";
+          statusText.textContent = "Updating feed...";
+        }
+      }
+    }
+
+    homeBtn.addEventListener("click", () => {
+      activeTab = "random";
+      activeCatId = "";
+      searchInput.value = "";
+      catFilterInput.value = "";
+      renderCategoryList();
+      updateActiveButtons();
+      closeCatDrawer();
+      closePlayer();
+      switchNav("home");
+    });
+
+    moreBtn.addEventListener("click", () => loadContent(true));
+
+    searchInput.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadContent(false), 320);
+    });
+
+    backModal.addEventListener("click", closePlayer);
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closePlayer();
+    });
+
+    const meReadyPromise = fetchMeState();
+
+    if (INITIAL_DATA && INITIAL_DATA.items && INITIAL_DATA.items.length) {
+      renderItems(INITIAL_DATA.items, INITIAL_DATA.category, false);
+    } else {
+      loadContent(false);
+    }
+
+    if (SHARED_VIDEO) {
+      meReadyPromise.finally(() => openItem(SHARED_VIDEO));
+    } else {
+      const startParam = tgApp && tgApp.initDataUnsafe ? tgApp.initDataUnsafe.start_param : "";
+      if (startParam) {
+        Promise.all([
+          meReadyPromise,
+          fetch("/api/start?p=" + encodeURIComponent(startParam), { headers: tgHeaders() }).then((r) => r.json()),
+        ])
+          .then(([, d]) => {
+            if (d && d.item) openItem(d.item);
+          })
+          .catch(() => {});
+      }
+    }
+  `;
+}
