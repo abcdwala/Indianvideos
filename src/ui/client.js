@@ -1,7 +1,7 @@
 export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson }) {
   return `
-    const TG_BOT_URL = "https://t.me/Mmsdaddybot";
-    const TG_MINIAPP_DIRECT = "https://t.me/Mmsdaddybot/viral";
+    const TG_BOT_URL = "http://t.me/Indianvdobot";
+    const TG_MINIAPP_DIRECT = "http://t.me/Indianvdobot/viral";
     const DEFAULT_ADSGRAM_BLOCK = "int-64351";
 
     const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
@@ -557,7 +557,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           '<div class="form-group"><label class="form-label">AdsGram Block ID</label><input type="text" class="form-input" id="admAdsgramBlock" value="' +
           (s.adsgram_block_id || DEFAULT_ADSGRAM_BLOCK).replace(/"/g, "&quot;") +
           '"></div>' +
-          '<div class="form-group"><label class="form-label">Support Telegram Username (without @)</label><input type="text" class="form-input" id="admSupportUname" placeholder="Mmsdaddy_support" value="' +
+          '<div class="form-group"><label class="form-label">Support Telegram Username (without @)</label><input type="text" class="form-input" id="admSupportUname" placeholder="Indianvdosprtbot" value="' +
           (s.support_username || "").replace(/"/g, "&quot;") +
           '"></div>' +
           '<div class="form-group"><label class="form-label">Upload Payment QR Code Image</label><input type="file" accept="image/*" class="form-input" id="admQrFile"></div>' +
@@ -1065,7 +1065,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       const sub = document.createElement("div");
       sub.className = "short-sub";
       const dur = formatDuration(item.duration);
-      sub.textContent = (dur ? dur + " • " : "") + (item.date ? new Date(item.date).toLocaleDateString() : "ViralKand Shorts");
+      sub.textContent = (dur ? dur + " • " : "") + (item.date ? new Date(item.date).toLocaleDateString() : "Indianvideos Shorts");
 
       info.appendChild(title);
       info.appendChild(sub);
