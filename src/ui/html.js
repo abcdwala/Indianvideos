@@ -19,11 +19,11 @@ export function renderHtml(origin, initialData, sharedVideo) {
   const sharedJson = sharedVideo ? JSON.stringify(sharedVideo).replace(/</g, "\\u003c") : "null";
 
   const pageTitleText = sharedVideo
-    ? `${sharedVideo.title} – ViralKand`
-    : "ViralKand – Latest Viral Desi Videos, Trending MMS & HD Clips";
+    ? `${sharedVideo.title} – Indianvideos.sbs`
+    : "Indianvideos – Latest Viral Desi Videos, Trending MMS & HD Clips";
   const pageDescText = sharedVideo
-    ? sharedVideo.desc || `Watch ${sharedVideo.title} online in HD on ViralKand.`
-    : "Watch latest viral desi videos, trending MMS clips, and HD collections on ViralKand. Superfast loading, mobile friendly player, and daily updated categories.";
+    ? sharedVideo.desc || `Watch ${sharedVideo.title} online in HD on Indianvideos.`
+    : "Watch latest viral desi videos, trending MMS clips, and HD collections on Indianvideos. Superfast loading, mobile friendly player, and daily updated categories.";
   const pageUrl = sharedVideo ? `${origin}${sharedVideo.canonicalPath}` : `${origin}/`;
   const ogImageTag =
     sharedVideo && sharedVideo.ogImagePath
@@ -39,7 +39,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
   const schemaJson = JSON.stringify({
     "@context": "https://schema.org",
     "@type": sharedVideo ? "VideoObject" : "WebSite",
-    name: sharedVideo ? sharedVideo.title : "ViralKand",
+    name: sharedVideo ? sharedVideo.title : "Indianvideos",
     url: pageUrl,
     description: pageDescText,
     ...(sharedVideo?.ogImagePath ? { thumbnailUrl: origin + sharedVideo.ogImagePath } : {}),
@@ -55,7 +55,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
 
   <title>${escapeHtml(pageTitleText)}</title>
   <meta name="description" content="${escapeHtml(pageDescText)}" />
-  <meta name="keywords" content="ViralKand, desi videos, indian mms, viral videos, hindi audio videos, bhabhi videos, desi clips" />
+  <meta name="keywords" content="Indianvideos, desi videos, indian mms, viral videos, hindi audio videos, bhabhi videos, desi clips" />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="${escapeHtml(pageUrl)}" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${faviconSvg}" />
@@ -81,7 +81,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
     <div class="topbar-inner">
       <div class="brand" id="homeBtn" role="button" tabindex="0">
         <div class="brand-icon">▶</div>
-        <div class="brand-name">Viral<span>Kand</span></div>
+        <div class="brand-name">indian<span>videos</span></div>
       </div>
 
       <div class="top-right-actions">
@@ -147,7 +147,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
   </main>
 
   <footer>
-    © ${new Date().getFullYear()} ViralKand • Fast Mobile & Desktop Online Video Streaming
+    © ${new Date().getFullYear()} Indianvideos • Fast Mobile & Desktop Online Video Streaming
   </footer>
 
   <!-- Fixed Bottom Navigation Bar (Home | Trending | Shorts | Me) -->
