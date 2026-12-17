@@ -1,4 +1,4 @@
-name = "mobimonkey-in"
+name = "Indianvideos"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
 
@@ -12,5 +12,5 @@ crons = ["*/15 * * * *"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "desihub-stream-db"
-database_id = "ea47a908-ed54-4063-b49e-967898fda427"
+database_name = "indianvideos-db"
+database_id = "754942fc-a9ef-45b8-99c3-4062ab1c7db9"
