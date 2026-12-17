@@ -182,6 +182,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
     </div>
   </div>
 
+  
   <!-- Cinema Video Stream Frame Modal -->
   <div class="modal" id="playerModal" role="dialog" aria-modal="true">
     <div class="player-shell">
@@ -193,28 +194,49 @@ export function renderHtml(origin, initialData, sharedVideo) {
           <button class="btn" id="fsBtn" title="Fullscreen">⛶</button>
         </div>
       </div>
-      <div class="stream-frame">
+
+      <div class="stream-frame" id="streamFrame">
         <img id="playerPoster" class="player-poster-bg" draggable="false" alt="" />
+
         <video
           id="videoPlayer"
-          controls
           autoplay
           playsinline
-          preload="auto"
-          controlsList="nodownload noplaybackrate"
-          disablePictureInPicture
+          preload="metadata"
+          controls
+          controlsList="nodownload"
           oncontextmenu="return false;"
         ></video>
+
         <div class="buffering-overlay" id="bufferingOverlay">
           <div class="spinner"></div>
         </div>
       </div>
+
+      <div class="player-controls-extra">
+        <button class="btn" id="skipBackBtn" type="button">↶ 10s</button>
+        <button class="btn" id="playPauseBtn" type="button">▶ Play</button>
+        <button class="btn" id="skipForwardBtn" type="button">10s ↷</button>
+
+        <label for="playbackSpeed">Speed</label>
+        <select id="playbackSpeed">
+          <option value="0.5">0.5x</option>
+          <option value="0.75">0.75x</option>
+          <option value="1" selected>1x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2x</option>
+        </select>
+
+        <button class="btn" id="pipBtn" type="button">▣ PiP</button>
+      </div>
+
       <div class="player-info">
         <div class="player-desc" id="modalDesc"></div>
       </div>
     </div>
   </div>
-
+  
   <div class="toast" id="toast">Link Copied!</div>
 
   <script>${getClientScript({ tabsJson, catsJson, initialJson, sharedJson })}</script>
