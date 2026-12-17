@@ -1729,28 +1729,37 @@ function startAccessGate() {
       if (e.target === modal) closePlayer();
     });
 
-    const meReadyPromise = fetchMeState();
+    function startExistingApp() {
+  const meReadyPromise = fetchMeState();
 
-    if (INITIAL_DATA && INITIAL_DATA.items && INITIAL_DATA.items.length) {
-      renderItems(INITIAL_DATA.items, INITIAL_DATA.category, false);
-    } else {
-      loadContent(false);
-    }
+  if (INITIAL_DATA && INITIAL_DATA.items && INITIAL_DATA.items.length) {
+    renderItems(INITIAL_DATA.items, INITIAL_DATA.category, false);
+  } else {
+    loadContent(false);
+  }
 
-    if (SHARED_VIDEO) {
-      meReadyPromise.finally(() => openItem(SHARED_VIDEO));
-    } else {
-      const startParam = tgApp && tgApp.initDataUnsafe ? tgApp.initDataUnsafe.start_param : "";
-      if (startParam) {
-        Promise.all([
-          meReadyPromise,
-          fetch("/api/start?p=" + encodeURIComponent(startParam), { headers: tgHeaders() }).then((r) => r.json()),
-        ])
-          .then(([, d]) => {
-            if (d && d.item) openItem(d.item);
-          })
-          .catch(() => {});
-      }
+  if (SHARED_VIDEO) {
+    meReadyPromise.finally(() => openItem(SHARED_VIDEO));
+  } else {
+    const startParam = tgApp && tgApp.initDataUnsafe
+      ? tgApp.initDataUnsafe.start_param
+      : "";
+
+    if (startParam) {
+      Promise.all([
+        meReadyPromise,
+        fetch("/api/start?p=" + encodeURIComponent(startParam), {
+          headers: tgHeaders()
+        }).then((r) => r.json()),
+      ])
+        .then(([, d]) => {
+          if (d && d.item) openItem(d.item);
+        })
+        .catch(() => {});
     }
+  }
+}
+
+startAccessGate();
   `;
 }
