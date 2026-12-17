@@ -1633,10 +1633,12 @@ async function handleTelegramWebhook(request, env, url) {
       .slice(0, 40);
 
     reply =
-      `👋 Welcome ${firstName}!\n\n` +
-      `🎬 Welcome to INDIANVIDEOS\n\n` +
-      `Discover and enjoy videos in one place.\n\n` +
-      `👇 Tap below to open our app.`;
+       `🔞 INDIANVIDEOS\n\n` +
+  `YOUR PRIVATE ENTERTAINMENT ZONE\n\n` +
+  `Welcome to your exclusive entertainment zone!\n\n` +
+  `🔥 Explore. Discover. Enjoy.\n\n` +
+  `🔞 Sirf 18+ adults ke liye.\n\n` +
+  `⚡ Ready? Enter your zone now!`;
 
   } else if (/^\/help(?:@\w+)?(?:\s|$)/i.test(text)) {
     reply =
@@ -1669,7 +1671,7 @@ async function handleTelegramWebhook(request, env, url) {
             inline_keyboard: [
               [
                 {
-                  text: "▶ OPEN INDIANVIDEOS",
+                  text: "⚡ ENTER NOW",
                   web_app: {
                     url: url.origin
                   }
