@@ -313,6 +313,11 @@ function startAccessGate() {
     const fsBtn = document.getElementById("fsBtn");
     const backModal = document.getElementById("backModal");
     const toast = document.getElementById("toast");
+    const skipBackBtn = document.getElementById("skipBackBtn");
+const playPauseBtn = document.getElementById("playPauseBtn");
+const skipForwardBtn = document.getElementById("skipForwardBtn");
+const playbackSpeed = document.getElementById("playbackSpeed");
+const pipBtn = document.getElementById("pipBtn");
 
     const urlParams = new URLSearchParams(window.location.search);
     let activeNav = "home";
@@ -1518,6 +1523,78 @@ function startAccessGate() {
       if (!videoPlayer.getAttribute("src")) return;
       bufferingOverlay.classList.remove("show");
     });
+      
+// ADVANCED PLAYER CONTROLS
+const skipBackBtn = document.getElementById("skipBackBtn");
+const playPauseBtn = document.getElementById("playPauseBtn");
+const skipForwardBtn = document.getElementById("skipForwardBtn");
+const playbackSpeed = document.getElementById("playbackSpeed");
+const pipBtn = document.getElementById("pipBtn");
+
+// Play / Pause
+if (playPauseBtn) {
+  playPauseBtn.addEventListener("click", () => {
+    if (videoPlayer.paused) {
+      videoPlayer.play().catch(() => showToast("Unable to play video"));
+    } else {
+      videoPlayer.pause();
+    }
+  });
+
+  videoPlayer.addEventListener("play", () => {
+    playPauseBtn.textContent = "⏸ Pause";
+  });
+
+  videoPlayer.addEventListener("pause", () => {
+    playPauseBtn.textContent = "▶ Play";
+  });
+}
+
+// 10 Second Backward
+if (skipBackBtn) {
+  skipBackBtn.addEventListener("click", () => {
+    videoPlayer.currentTime = Math.max(0, videoPlayer.currentTime - 10);
+  });
+}
+
+// 10 Second Forward
+if (skipForwardBtn) {
+  skipForwardBtn.addEventListener("click", () => {
+    if (Number.isFinite(videoPlayer.duration)) {
+      videoPlayer.currentTime = Math.min(
+        videoPlayer.duration,
+        videoPlayer.currentTime + 10
+      );
+    }
+  });
+}
+
+// Playback Speed
+if (playbackSpeed) {
+  playbackSpeed.addEventListener("change", () => {
+    videoPlayer.playbackRate = Number(playbackSpeed.value) || 1;
+  });
+}
+
+// Picture in Picture
+if (pipBtn) {
+  pipBtn.addEventListener("click", async () => {
+    try {
+      if (!document.pictureInPictureEnabled) {
+        showToast("PiP is not supported");
+        return;
+      }
+
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else {
+        await videoPlayer.requestPictureInPicture();
+      }
+    } catch (error) {
+      showToast("PiP is unavailable");
+    }
+  });
+}
 
     async function openItem(item) {
       if (item.playPath) {
