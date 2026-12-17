@@ -1588,7 +1588,26 @@ if (pipBtn) {
     }
   });
 }
+     // Fullscreen Button
+if (fsBtn) {
+  fsBtn.addEventListener("click", async () => {
+    try {
+      const playerFrame = videoPlayer.closest(".stream-frame");
 
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (playerFrame?.requestFullscreen) {
+        await playerFrame.requestFullscreen();
+      } else if (videoPlayer.webkitEnterFullscreen) {
+        videoPlayer.webkitEnterFullscreen();
+      } else {
+        showToast("Fullscreen not supported");
+      }
+    } catch (error) {
+      showToast("Fullscreen unavailable");
+    }
+  });
+}
     async function openItem(item) {
       if (item.playPath) {
         playInModal(item);
