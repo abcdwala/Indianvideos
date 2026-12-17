@@ -179,7 +179,6 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     const adminModal = document.getElementById("adminModal");
     const adminModalBody = document.getElementById("adminModalBody");
-    const adminModalBody = document.getElementById("adminModalBody");
     const closeAdminModalBtn = document.getElementById("closeAdminModal");
 
     const modal = document.getElementById("playerModal");
@@ -1438,6 +1437,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         closePlayer();
       }
     }
+
     function closePlayer() {
       modal.classList.remove("open");
       bufferingOverlay.classList.remove("show");
