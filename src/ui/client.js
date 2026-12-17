@@ -1523,14 +1523,7 @@ const pipBtn = document.getElementById("pipBtn");
       if (!videoPlayer.getAttribute("src")) return;
       bufferingOverlay.classList.remove("show");
     });
-      
-// ADVANCED PLAYER CONTROLS
-const skipBackBtn = document.getElementById("skipBackBtn");
-const playPauseBtn = document.getElementById("playPauseBtn");
-const skipForwardBtn = document.getElementById("skipForwardBtn");
-const playbackSpeed = document.getElementById("playbackSpeed");
-const pipBtn = document.getElementById("pipBtn");
-
+    
 // Play / Pause
 if (playPauseBtn) {
   playPauseBtn.addEventListener("click", () => {
