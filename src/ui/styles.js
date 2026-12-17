@@ -862,6 +862,71 @@ export function getStyles() {
       animation: spin 0.7s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
+    
+/* Advanced Video Player Controls */
+.player-controls-extra {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  background: #0d111b;
+  border-bottom: 1px solid var(--border);
+}
+
+.player-controls-extra .btn {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+}
+
+.player-controls-extra label {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+#playbackSpeed {
+  min-height: 38px;
+  padding: 7px 10px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  outline: none;
+}
+
+#playbackSpeed:focus {
+  border-color: var(--accent);
+}
+
+.player-controls-extra .btn:active {
+  transform: scale(0.96);
+}
+
+@media (max-width: 640px) {
+  .player-controls-extra {
+    gap: 8px;
+    padding: 10px 8px;
+  }
+
+  .player-controls-extra .btn {
+    min-height: 38px;
+    padding: 8px 10px;
+    font-size: 0.76rem;
+  }
+
+  .player-controls-extra label {
+    font-size: 0.76rem;
+  }
+
+  #playbackSpeed {
+    min-height: 36px;
+    font-size: 0.78rem;
+  }
+}
 
     .player-info { padding: 12px 16px; overflow-y: auto; max-height: 18dvh; }
     .player-desc { font-size: 0.85rem; color: var(--muted); line-height: 1.5; }
