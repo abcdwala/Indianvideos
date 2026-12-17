@@ -862,71 +862,71 @@ export function getStyles() {
       animation: spin 0.7s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    
-/* Advanced Video Player Controls */
-.player-controls-extra {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 12px;
-  background: #0d111b;
-  border-bottom: 1px solid var(--border);
-}
 
-.player-controls-extra .btn {
-  min-height: 40px;
-  padding: 8px 14px;
-  border-radius: 10px;
-  font-size: 0.84rem;
-}
+    /* Advanced Video Player Controls */
+    .player-controls-extra {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px;
+      background: #0d111b;
+      border-bottom: 1px solid var(--border);
+    }
 
-.player-controls-extra label {
-  color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 700;
-}
+    .player-controls-extra .btn {
+      min-height: 40px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+    }
 
-#playbackSpeed {
-  min-height: 38px;
-  padding: 7px 10px;
-  color: var(--text);
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  outline: none;
-}
+    .player-controls-extra label {
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
 
-#playbackSpeed:focus {
-  border-color: var(--accent);
-}
+    #playbackSpeed {
+      min-height: 38px;
+      padding: 7px 10px;
+      color: var(--text);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      outline: none;
+    }
 
-.player-controls-extra .btn:active {
-  transform: scale(0.96);
-}
+    #playbackSpeed:focus {
+      border-color: var(--accent);
+    }
 
-@media (max-width: 640px) {
-  .player-controls-extra {
-    gap: 8px;
-    padding: 10px 8px;
-  }
+    .player-controls-extra .btn:active {
+      transform: scale(0.96);
+    }
 
-  .player-controls-extra .btn {
-    min-height: 38px;
-    padding: 8px 10px;
-    font-size: 0.76rem;
-  }
+    @media (max-width: 640px) {
+      .player-controls-extra {
+        gap: 8px;
+        padding: 10px 8px;
+      }
 
-  .player-controls-extra label {
-    font-size: 0.76rem;
-  }
+      .player-controls-extra .btn {
+        min-height: 38px;
+        padding: 8px 10px;
+        font-size: 0.76rem;
+      }
 
-  #playbackSpeed {
-    min-height: 36px;
-    font-size: 0.78rem;
-  }
-}
+      .player-controls-extra label {
+        font-size: 0.76rem;
+      }
+
+      #playbackSpeed {
+        min-height: 36px;
+        font-size: 0.78rem;
+      }
+    }
 
     .player-info { padding: 12px 16px; overflow-y: auto; max-height: 18dvh; }
     .player-desc { font-size: 0.85rem; color: var(--muted); line-height: 1.5; }
@@ -978,6 +978,50 @@ export function getStyles() {
       .player-shell, .sheet-box { border-radius: 0; max-height: 100dvh; height: 100dvh; border: none; }
       .stream-frame, .stream-frame video { max-height: 58dvh; }
       .player-info { max-height: 32dvh; }
+    }
+
+    /* Telegram WebView Safe Fullscreen Override */
+    .modal.pseudo-fs {
+      padding: 0 !important;
+      background: #000 !important;
+      z-index: 9999999 !important;
+    }
+    .modal.pseudo-fs .player-shell {
+      width: 100vw !important;
+      height: 100dvh !important;
+      max-width: 100vw !important;
+      max-height: 100dvh !important;
+      border-radius: 0 !important;
+      border: none !important;
+      background: #000 !important;
+    }
+    .modal.pseudo-fs .player-topbar {
+      position: absolute !important;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 10;
+      background: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), transparent) !important;
+      border-bottom: none !important;
+    }
+    .modal.pseudo-fs .stream-frame {
+      flex: 1 1 auto !important;
+      width: 100vw !important;
+      height: 100dvh !important;
+      max-height: 100dvh !important;
+      aspect-ratio: auto !important;
+      border-bottom: none !important;
+      background: #000 !important;
+    }
+    .modal.pseudo-fs .stream-frame video {
+      width: 100% !important;
+      height: 100% !important;
+      max-height: 100dvh !important;
+      object-fit: contain !important;
+    }
+    .modal.pseudo-fs .player-controls-extra,
+    .modal.pseudo-fs .player-info {
+      display: none !important;
     }
   `;
 }
