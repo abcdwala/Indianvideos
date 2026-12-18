@@ -359,7 +359,7 @@ async function handleChannelCheck(request, env) {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          chat_id: "@IndianVdochannel",
+          chat_id: "@indianbackupbot",
           user_id: user.id
         }),
         signal: AbortSignal.timeout(8000)
