@@ -110,7 +110,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 // ===== 18+ AGE CONFIRMATION + TELEGRAM CHANNEL GATE =====
 
 const AGE_STORAGE_KEY = "indianvideos_18plus_accepted";
-const REQUIRED_CHANNEL = "https://t.me/IndianVdochannel";
+const REQUIRED_CHANNEL = "https://t.me/indianbackupbot";
 
 let ageConfirmed = localStorage.getItem(AGE_STORAGE_KEY) === "yes";
 
