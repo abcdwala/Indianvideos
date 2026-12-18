@@ -300,7 +300,7 @@ async function getUserAccessState(db, reqUser, env) {
     dateIst,
     qrCode: settings.qr_code || "",
     supportUsername: settings.support_username || "",
-    adsgramBlockId: settings.adsgram_block_id || "int-66041",
+    adsgramBlockId: settings.adsgram_block_id || "int-66208",
   };
 }
 async function handleChannelCheck(request, env) {
