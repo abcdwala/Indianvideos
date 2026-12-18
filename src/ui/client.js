@@ -1,7 +1,7 @@
 export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson }) {
   return `
-    const TG_BOT_URL = "http://t.me/Indianvdobot";
-    const TG_MINIAPP_DIRECT = "http://t.me/Indianvdobot/viral";
+    const TG_BOT_URL = "http://t.me/Indianvdosbot";
+    const TG_MINIAPP_DIRECT = "http://t.me/Indianvdosbot/viral";
     const DEFAULT_ADSGRAM_BLOCK = "int-64351";
 
     const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
