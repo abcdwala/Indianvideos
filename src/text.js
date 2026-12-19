@@ -4,10 +4,9 @@ export const ADMIN_IDS = ["8254788387", "7532511826", "7254973826"];
 export const SITEMAP_INDEX_URL = "https://viralkand.com/sitemap_index.xml";
 
 export const VIDEO_SITEMAPS = [
-  "https://viralkand.com/video-sitemap1.xml",
-  "https://viralkand.com/video-sitemap2.xml",
-  "https://viralkand.com/video-sitemap3.xml",
-  "https://viralkand.com/video-sitemap4.xml",
+  "https://www.viralkand.watch/sitemaps/posts/1",
+  "https://www.viralkand.watch/sitemaps/posts/2",
+  "https://www.viralkand.watch/sitemaps/posts/3",
 ];
 
 export const TOP_TABS = [
