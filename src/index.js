@@ -1,4 +1,3 @@
-
 import { ADMIN_IDS, SITEMAP_INDEX_URL, VIDEO_SITEMAPS, TOP_TABS, CATEGORIES } from "./text.js";
 import { renderHtml } from "./ui/html.js";
 
@@ -11,10 +10,12 @@ let MEM_POOL = [];
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-// Telegram Bot Webhook
-if (url.pathname === "/telegram/webhook" && request.method === "POST") {
-  return handleTelegramWebhook(request, env, url);
-}
+
+    // Telegram Bot Webhook
+    if (url.pathname === "/telegram/webhook" && request.method === "POST") {
+      return handleTelegramWebhook(request, env, url);
+    }
+
     // Home Page ya Shared Post URL (/v/123, /v/s/token, ya ?tgWebAppStartParam=...)
     if (url.pathname === "/" || url.pathname.startsWith("/v/")) {
       let sharedVideo = null;
@@ -56,6 +57,7 @@ if (url.pathname === "/telegram/webhook" && request.method === "POST") {
         headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" },
       });
     }
+
     // Mandatory Telegram Channel Membership Verification
     if (url.pathname === "/api/channel-check" && request.method === "POST") {
       if (!isSameSiteRequest(request, url)) {
@@ -63,6 +65,7 @@ if (url.pathname === "/telegram/webhook" && request.method === "POST") {
       }
       return handleChannelCheck(request, env);
     }
+
     // Protected Website APIs
     if (url.pathname === "/api/videos") {
       if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
@@ -227,7 +230,7 @@ async function getAppSettings(db) {
     ads_per_video: "1",
     qr_code: "",
     support_username: "",
-    adsgram_block_id: "int-66041",
+    adsgram_block_id: "int-64351",
   };
   if (!db) return defaults;
   try {
@@ -269,7 +272,6 @@ async function getUserAccessState(db, reqUser, env) {
       await ensureSchema(db);
       if (reqUser.tgUserId) {
         premiumRow = await db
-
           .prepare(`SELECT user_id, plan_label, granted_at, expires_at FROM premium_users WHERE user_id = ? LIMIT 1`)
           .bind(reqUser.tgUserId)
           .first();
@@ -300,54 +302,34 @@ async function getUserAccessState(db, reqUser, env) {
     dateIst,
     qrCode: settings.qr_code || "",
     supportUsername: settings.support_username || "",
-    adsgramBlockId: settings.adsgram_block_id || "int-66208",
+    adsgramBlockId: settings.adsgram_block_id || "int-64351",
   };
 }
+
 async function handleChannelCheck(request, env) {
   if (!env.BOT_TOKEN) {
-    return jsonResponse({
-      ok: false,
-      member: false,
-      error: "Bot configuration missing"
-    }, 503);
+    return jsonResponse({ ok: false, member: false, error: "Bot configuration missing" }, 503);
   }
 
   const initData = request.headers.get("X-Tg-Init-Data") || "";
-
   if (!initData) {
-    return jsonResponse({
-      ok: false,
-      member: false,
-      error: "Telegram authentication required"
-    }, 401);
+    return jsonResponse({ ok: false, member: false, error: "Telegram authentication required" }, 401);
   }
 
-  // Verify Telegram signed initData
   const user = await verifyTelegramInitData(initData, env.BOT_TOKEN);
-
   if (!user || !user.id || !/^\d+$/.test(String(user.id))) {
-    return jsonResponse({
-      ok: false,
-      member: false,
-      error: "Invalid Telegram authentication"
-    }, 401);
+    return jsonResponse({ ok: false, member: false, error: "Invalid Telegram authentication" }, 401);
   }
 
-  // Check authentication freshness
   const params = new URLSearchParams(initData);
   const authDate = Number(params.get("auth_date") || 0);
   const now = Math.floor(Date.now() / 1000);
 
-  if (
-    !authDate ||
-    authDate > now + 60 ||
-    now - authDate > 86400
-  ) {
-    return jsonResponse({
-      ok: false,
-      member: false,
-      error: "Telegram session expired. Reopen the Mini App."
-    }, 401);
+  if (!authDate || authDate > now + 60 || now - authDate > 86400) {
+    return jsonResponse(
+      { ok: false, member: false, error: "Telegram session expired. Reopen the Mini App." },
+      401
+    );
   }
 
   try {
@@ -355,58 +337,37 @@ async function handleChannelCheck(request, env) {
       `https://api.telegram.org/bot${env.BOT_TOKEN}/getChatMember`,
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          chat_id: "@indianbackupbot",
-          user_id: user.id
-        }),
-        signal: AbortSignal.timeout(8000)
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: "@indianbackupbot", user_id: user.id }),
+        signal: AbortSignal.timeout(8000),
       }
     );
 
     const result = await telegramResponse.json();
-
     if (!telegramResponse.ok || !result.ok || !result.result) {
-      console.error(
-        "Channel membership API error:",
-        result.description || "Unknown error"
+      return jsonResponse(
+        { ok: false, member: false, error: "Membership verification unavailable. Please try again." },
+        503
       );
-
-      return jsonResponse({
-        ok: false,
-        member: false,
-        error: "Membership verification unavailable. Please try again."
-      }, 503);
     }
 
     const memberData = result.result;
     const status = memberData.status;
-
     const isMember =
       status === "creator" ||
       status === "administrator" ||
       status === "member" ||
       (status === "restricted" && memberData.is_member === true);
 
-    return jsonResponse({
-      ok: true,
-      member: isMember
-    }, 200, {
-      "Cache-Control": "no-store"
-    });
-
-  } catch (error) {
-    console.error("Channel verification error:", error);
-
-    return jsonResponse({
-      ok: false,
-      member: false,
-      error: "Could not verify membership. Please try again."
-    }, 503);
+    return jsonResponse({ ok: true, member: isMember }, 200, { "Cache-Control": "no-store" });
+  } catch {
+    return jsonResponse(
+      { ok: false, member: false, error: "Could not verify membership. Please try again." },
+      503
+    );
   }
 }
+
 async function handleApiMe(request, env) {
   const reqUser = await resolveRequestUser(request, env);
   const access = await getUserAccessState(env.DB, reqUser, env);
@@ -421,6 +382,7 @@ async function handleApiWatch(request, env) {
   } catch {}
 
   const watchKey = body?.watchKey || "";
+  const forceRefresh = Boolean(body?.forceRefresh);
   const payload = await verifyPayload(watchKey, env.APP_SECRET);
   if (!payload || payload.t !== "w") {
     return jsonResponse({ allowed: false, error: "Invalid watch token" }, 403);
@@ -433,7 +395,7 @@ async function handleApiWatch(request, env) {
 
   let showAd = false;
 
-  if (!canBypass) {
+  if (!canBypass && !forceRefresh) {
     let alreadyWatched = false;
     if (env.DB) {
       await ensureSchema(env.DB);
@@ -462,19 +424,23 @@ async function handleApiWatch(request, env) {
     }
   }
 
-  let mp4 = payload.mp4 || "";
+  let mp4 = forceRefresh ? "" : normalizeVideoUrl(payload.mp4 || "");
   let thumb = payload.thumb || "";
   let title = payload.title || "Video";
   let itemId = payload.id || null;
 
+  if (mp4 && !isLikelyDirectVideo(mp4) && payload.loc) {
+    mp4 = "";
+  }
+
   if (!mp4 && payload.loc) {
-    if (env.DB) {
+    if (!forceRefresh && env.DB) {
       try {
         const row = await env.DB.prepare(`SELECT id, mp4, thumb, title FROM videos WHERE loc = ? LIMIT 1`)
           .bind(payload.loc)
           .first();
-        if (row?.mp4) {
-          mp4 = row.mp4;
+        if (row?.mp4 && isLikelyDirectVideo(row.mp4)) {
+          mp4 = normalizeVideoUrl(row.mp4);
           thumb = row.thumb || thumb;
           title = row.title || title;
           itemId = row.id;
@@ -483,26 +449,16 @@ async function handleApiWatch(request, env) {
     }
 
     if (!mp4) {
-      try {
-        const html = await fetchTextLimited(payload.loc, 180000, 6500);
-        const mp4Match = html.match(/https?:\/\/[^"'\s<>\\]+\.mp4(?:\?[^"'\s<>\\]*)?/i);
-        if (mp4Match) {
-          mp4 = mp4Match[0].replace(/\\\//g, "/");
-          const posterMatch =
-            html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
-            html.match(/poster=["']([^"']+)["']/i);
-          if (!thumb && posterMatch) thumb = posterMatch[1].replace(/\\\//g, "/");
-
-          if (env.DB) {
-            await saveItemsToD1(
-              env.DB,
-              [{ loc: payload.loc, title, desc: payload.desc || "", thumb, mp4, duration: payload.dur || 0, date: "" }],
-              "resolved",
-              ""
-            ).catch(() => {});
-          }
-        }
-      } catch {}
+      const resolved = await resolveFreshVideoFromLoc(payload.loc, env.DB, {
+        title,
+        desc: payload.desc || "",
+        thumb,
+        duration: payload.dur || 0,
+      });
+      if (resolved?.mp4) {
+        mp4 = resolved.mp4;
+        if (!thumb && resolved.thumb) thumb = resolved.thumb;
+      }
     }
   }
 
@@ -510,7 +466,9 @@ async function handleApiWatch(request, env) {
     return jsonResponse({ allowed: false, error: "Stream unavailable", access }, 200);
   }
 
-  const playPath = `/m/v?k=${encodeURIComponent(await signMediaToken(mp4, "v", env.APP_SECRET))}`;
+  const playPath = `/m/v?k=${encodeURIComponent(
+    await signMediaToken(mp4, "v", env.APP_SECRET, payload.loc || "")
+  )}`;
   const thumbPath = thumb ? `/m/t?k=${encodeURIComponent(await signMediaToken(thumb, "t", env.APP_SECRET))}` : "";
   let startParam = "";
   if (itemId) {
@@ -524,6 +482,7 @@ async function handleApiWatch(request, env) {
       showAd,
       adsPerVideo: showAd ? access.adsPerVideo : 0,
       playPath,
+      isHls: isHlsUrl(mp4),
       thumbPath,
       startParam,
       access,
@@ -623,7 +582,6 @@ async function handleAdminRoutes(request, url, env) {
 
   if (url.pathname === "/api/admin/plans" && request.method === "DELETE") {
     const id = Number(url.searchParams.get("id") || 0);
-
     if (!id) return jsonResponse({ error: "Invalid plan ID" }, 400);
     await env.DB.prepare(`DELETE FROM plans WHERE id = ?`).bind(id).run();
     const plans = await getPlans(env.DB);
@@ -687,11 +645,19 @@ function isSameSiteRequest(request, url, expectedDest = "") {
   const referer = request.headers.get("Referer");
   if (referer && !referer.startsWith(url.origin + "/") && referer !== url.origin) return false;
 
-  if (!secFetchSite && !referer) return false;
+  // Native iOS/Android video players often omit Referer & Sec-Fetch-Site on Range requests.
+  // /m/v and /m/t are already protected by short-lived HMAC signed tokens.
+  if (expectedDest !== "video" && expectedDest !== "image" && !secFetchSite && !referer) {
+    return false;
+  }
 
   const dest = request.headers.get("Sec-Fetch-Dest");
-  if (expectedDest === "video" && dest && dest !== "video" && dest !== "audio") return false;
-  if (expectedDest === "image" && dest && dest !== "image") return false;
+  if (expectedDest === "video" && dest && dest !== "video" && dest !== "audio" && dest !== "empty") {
+    return false;
+  }
+  if (expectedDest === "image" && dest && dest !== "image" && dest !== "empty") {
+    return false;
+  }
 
   return true;
 }
@@ -759,8 +725,11 @@ async function verifyPayload(token, secret) {
   }
 }
 
-async function signMediaToken(targetUrl, type, secret) {
-  return signPayload({ u: targetUrl, t: type, exp: Date.now() + 2 * 60 * 60 * 1000 }, secret);
+async function signMediaToken(targetUrl, type, secret, loc = "") {
+  return signPayload(
+    { u: targetUrl, l: loc || "", t: type, exp: Date.now() + 2 * 60 * 60 * 1000 },
+    secret
+  );
 }
 
 async function verifyMediaToken(token, expectedType, secret) {
@@ -769,23 +738,32 @@ async function verifyMediaToken(token, expectedType, secret) {
   return payload.u;
 }
 
+async function verifyMediaTokenData(token, expectedType, secret) {
+  const payload = await verifyPayload(token, secret);
+  if (!payload || !payload.u || payload.t !== expectedType) return null;
+  return { url: payload.u, loc: payload.l || "" };
+}
+
 async function signItemsForClient(items, env, ctx = null, canBypassLimit = false) {
   const secret = env.APP_SECRET;
   const unsavedShareLinks = [];
 
   const signed = await Promise.all(
     items.map(async (item) => {
+      const cleanMp4 = normalizeVideoUrl(item.mp4 || "");
+      const usableMp4 = isLikelyDirectVideo(cleanMp4) ? cleanMp4 : "";
+
       const thumbPath = item.thumb
         ? `/m/t?k=${encodeURIComponent(await signMediaToken(item.thumb, "t", secret))}`
         : "";
 
       const playPath =
-        canBypassLimit && item.mp4
-          ? `/m/v?k=${encodeURIComponent(await signMediaToken(item.mp4, "v", secret))}`
+        canBypassLimit && usableMp4
+          ? `/m/v?k=${encodeURIComponent(await signMediaToken(usableMp4, "v", secret, item.loc || ""))}`
           : "";
 
       const resolvePath =
-        canBypassLimit && !item.mp4 && item.loc
+        canBypassLimit && !usableMp4 && item.loc
           ? `/m/r?k=${encodeURIComponent(await signMediaToken(item.loc, "r", secret))}`
           : "";
 
@@ -794,7 +772,7 @@ async function signItemsForClient(items, env, ctx = null, canBypassLimit = false
           t: "w",
           id: item.id || null,
           loc: item.loc || "",
-          mp4: item.mp4 || "",
+          mp4: usableMp4,
           thumb: item.thumb || "",
           title: item.title || "Video",
           desc: (item.desc || "").slice(0, 180),
@@ -818,7 +796,7 @@ async function signItemsForClient(items, env, ctx = null, canBypassLimit = false
             title: item.title,
             desc: (item.desc || "").slice(0, 180),
             thumb: item.thumb || "",
-            mp4: item.mp4 || "",
+            mp4: usableMp4,
             loc: item.loc || "",
             dur: item.duration || 0,
             exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
@@ -827,15 +805,15 @@ async function signItemsForClient(items, env, ctx = null, canBypassLimit = false
         );
         sharePath = `/v/s/${encodeURIComponent(shareTok)}`;
 
-        const code = `vks_${await shortHashHex(item.loc || item.mp4 || item.title, 16)}`;
+        const code = `vks_${await shortHashHex(item.loc || usableMp4 || item.title, 16)}`;
         startParam = code;
         const linkRecord = {
           code,
-          loc: item.loc || item.mp4 || "",
+          loc: item.loc || usableMp4 || "",
           title: item.title || "Video",
           desc: item.desc || "",
           thumb: item.thumb || "",
-          mp4: item.mp4 || "",
+          mp4: usableMp4,
           duration: item.duration || 0,
         };
         SHARE_MEM.set(code, linkRecord);
@@ -853,6 +831,7 @@ async function signItemsForClient(items, env, ctx = null, canBypassLimit = false
         date: item.date || "",
         thumbPath,
         playPath,
+        isHls: isHlsUrl(usableMp4),
         resolvePath,
         watchKey,
         sharePath,
@@ -867,6 +846,110 @@ async function signItemsForClient(items, env, ctx = null, canBypassLimit = false
   }
 
   return signed;
+}
+
+/* ---------------- VIDEO URL HELPERS & HTML RESOLVER ---------------- */
+
+function normalizeVideoUrl(raw) {
+  if (!raw) return "";
+  let s = String(raw).trim();
+  s = s.replace(/\\\//g, "/").replace(/&amp;/g, "&").replace(/&#038;|&#38;/g, "&");
+  if (s.startsWith("//")) s = "https:" + s;
+  return s;
+}
+
+function isHlsUrl(urlStr) {
+  if (!urlStr) return false;
+  return /\.m3u8(?:[?#]|$)/i.test(urlStr);
+}
+
+function isLikelyDirectVideo(urlStr) {
+  if (!urlStr || !/^https?:\/\//i.test(urlStr)) return false;
+  if (/\.(?:jpg|jpeg|png|webp|gif|svg|css|js|ico|woff2?)(?:[?#]|$)/i.test(urlStr)) return false;
+  if (/\.(?:mp4|m3u8|webm|mov|m4v|ts)(?:[?#]|$)/i.test(urlStr)) return true;
+  if (/\/(?:stream|video|media|cdn|play|hls|download)\b/i.test(urlStr) && !/\.html?(?:[?#]|$)/i.test(urlStr)) {
+    return true;
+  }
+  return false;
+}
+
+function resolveMaybeRelativeUrl(candidate, baseUrl) {
+  const cleaned = normalizeVideoUrl(candidate);
+  if (!cleaned) return "";
+  try {
+    return new URL(cleaned, baseUrl).href;
+  } catch {
+    return cleaned;
+  }
+}
+
+function extractVideoUrlFromHtml(html, baseUrl = "") {
+  if (!html) return "";
+  const normalizedHtml = html
+    .replace(/\\\//g, "/")
+    .replace(/\\u0026/gi, "&")
+    .replace(/&amp;|&#038;|&#38;/gi, "&");
+
+  const patterns = [
+    /https?:\/\/[^"'\s<>\\)]+\.mp4(?:\?[^"'\s<>\\)]*)?/gi,
+    /https?:\/\/[^"'\s<>\\)]+\.m3u8(?:\?[^"'\s<>\\)]*)?/gi,
+    /https?:\/\/[^"'\s<>\\)]+\.webm(?:\?[^"'\s<>\\)]*)?/gi,
+    /<source[^>]+src=["']([^"']+)["']/gi,
+    /<video[^>]+src=["']([^"']+)["']/gi,
+    /<meta[^>]+property=["']og:video(?::url|:secure_url)?["'][^>]+content=["']([^"']+)["']/gi,
+    /<video:content_loc>([^<]+)<\/video:content_loc>/gi,
+  ];
+
+  for (const rx of patterns) {
+    let m;
+    while ((m = rx.exec(normalizedHtml)) !== null) {
+      const raw = m[1] || m[0];
+      const abs = resolveMaybeRelativeUrl(raw, baseUrl);
+      if (isLikelyDirectVideo(abs)) return abs;
+    }
+  }
+  return "";
+}
+
+async function resolveFreshVideoFromLoc(loc, db, meta = {}) {
+  try {
+    const html = await fetchTextLimited(loc, 260000, 8000);
+    const mp4 = extractVideoUrlFromHtml(html, loc);
+    if (!mp4) return null;
+
+    const posterMatch =
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/poster=["']([^"']+)["']/i);
+    const titleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
+
+    const item = {
+      loc,
+      title: meta.title || (titleMatch ? cleanText(titleMatch[1]) : slugToTitle(loc)),
+      desc: meta.desc || "",
+      thumb: meta.thumb || (posterMatch ? resolveMaybeRelativeUrl(posterMatch[1], loc) : ""),
+      mp4,
+      duration: meta.duration || 0,
+      date: meta.date || "",
+    };
+
+    if (db) {
+      try {
+        await ensureSchema(db);
+        const upd = await db
+          .prepare(`UPDATE videos SET mp4 = ?, thumb = COALESCE(NULLIF(?, ''), thumb) WHERE loc = ?`)
+          .bind(mp4, item.thumb, loc)
+          .run();
+        if (!upd?.meta?.changes) {
+          await saveItemsToD1(db, [item], "resolved", "");
+        }
+        await db.prepare(`UPDATE share_links SET mp4 = ? WHERE loc = ?`).bind(mp4, loc).run().catch(() => {});
+      } catch {}
+    }
+
+    return item;
+  } catch {
+    return null;
+  }
 }
 
 /* ---------------- TELEGRAM STARTAPP & SHARED POST RESOLUTION ---------------- */
@@ -966,6 +1049,49 @@ async function resolveSharedPostFromPath(pathname, env, canBypassLimit = false) 
   return null;
 }
 
+function buildRefererCandidates(targetUrl, locUrl = "") {
+  const list = [];
+  const add = (r) => {
+    if (r !== undefined && !list.includes(r)) list.push(r);
+  };
+  try {
+    if (locUrl) add(new URL(locUrl).origin + "/");
+  } catch {}
+  try {
+    add(new URL(targetUrl).origin + "/");
+  } catch {}
+  try {
+    add(new URL(SITEMAP_INDEX_URL).origin + "/");
+  } catch {}
+  add("https://www.viralkand.watch/");
+  add("https://viralkand.com/");
+  add(""); // No Referer fallback
+  return list;
+}
+
+async function fetchImageWithFallback(targetUrl) {
+  const referers = buildRefererCandidates(targetUrl, "");
+  for (const ref of referers) {
+    try {
+      const headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+      };
+      if (ref) headers["Referer"] = ref;
+      const upstream = await fetch(targetUrl, {
+        headers,
+        signal: AbortSignal.timeout(7500),
+      });
+      if (upstream.ok) return upstream;
+      try {
+        await upstream.body?.cancel();
+      } catch {}
+      if (upstream.status !== 401 && upstream.status !== 403) return upstream;
+    } catch {}
+  }
+  return null;
+}
+
 async function handleOgImage(idOrToken, env, ctx) {
   let thumbUrl = "";
 
@@ -991,14 +1117,8 @@ async function handleOgImage(idOrToken, env, ctx) {
   } catch {}
 
   try {
-    const upstream = await fetch(thumbUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-        Referer: "https://viralkand.com/",
-      },
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!upstream.ok) return new Response("Not found", { status: 404 });
+    const upstream = await fetchImageWithFallback(thumbUrl);
+    if (!upstream || !upstream.ok) return new Response("Not found", { status: 404 });
 
     const headers = new Headers();
     headers.set("Content-Type", upstream.headers.get("content-type") || "image/jpeg");
@@ -1013,7 +1133,7 @@ async function handleOgImage(idOrToken, env, ctx) {
   }
 }
 
-/* ---------------- PROTECTED MEDIA PROXIES (FAST STREAMING) ---------------- */
+/* ---------------- PROTECTED MEDIA PROXIES (FAST STREAMING + HLS + FALLBACK) ---------------- */
 
 async function handleSignedThumb(url, env, ctx) {
   const target = await verifyMediaToken(url.searchParams.get("k"), "t", env.APP_SECRET);
@@ -1026,15 +1146,8 @@ async function handleSignedThumb(url, env, ctx) {
   } catch {}
 
   try {
-    const upstream = await fetch(target, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-        Referer: "https://viralkand.com/",
-      },
-      signal: AbortSignal.timeout(9000),
-    });
-
-    if (!upstream.ok) return new Response("Not found", { status: upstream.status });
+    const upstream = await fetchImageWithFallback(target);
+    if (!upstream || !upstream.ok) return new Response("Not found", { status: upstream?.status || 404 });
 
     const headers = new Headers();
     headers.set("Content-Type", upstream.headers.get("content-type") || "image/jpeg");
@@ -1050,30 +1163,143 @@ async function handleSignedThumb(url, env, ctx) {
   }
 }
 
+function isHtmlUpstream(upstream) {
+  const ct = (upstream?.headers?.get("content-type") || "").toLowerCase();
+  return ct.includes("text/html") || ct.includes("application/xhtml");
+}
+
+function isHlsUpstream(targetUrl, upstream) {
+  const ct = (upstream?.headers?.get("content-type") || "").toLowerCase();
+  return isHlsUrl(targetUrl) || isHlsUrl(upstream?.url || "") || ct.includes("mpegurl");
+}
+
+async function fetchMediaWithReferers(targetUrl, locUrl, request) {
+  const referers = buildRefererCandidates(targetUrl, locUrl);
+  const range = request.headers.get("Range");
+  const ifRange = request.headers.get("If-Range");
+
+  let lastUpstream = null;
+
+  for (const ref of referers) {
+    try {
+      const reqHeaders = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+        Accept: "*/*",
+        "Accept-Encoding": "identity",
+      };
+      if (ref) reqHeaders["Referer"] = ref;
+      if (range) reqHeaders["Range"] = range;
+      if (ifRange) reqHeaders["If-Range"] = ifRange;
+
+      const upstream = await fetch(targetUrl, { headers: reqHeaders, redirect: "follow" });
+
+      if (upstream.ok && !isHtmlUpstream(upstream)) {
+        return upstream;
+      }
+
+      lastUpstream = upstream;
+      const shouldRetry = upstream.status === 401 || upstream.status === 403 || isHtmlUpstream(upstream);
+      if (!shouldRetry) {
+        return upstream;
+      }
+      try {
+        await upstream.body?.cancel();
+      } catch {}
+    } catch {}
+  }
+
+  return lastUpstream;
+}
+
+async function rewriteHlsPlaylist(playlistText, baseUrl, locUrl, secret) {
+  const lines = playlistText.split(/\r?\n/);
+  const out = await Promise.all(
+    lines.map(async (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+
+      if (trimmed.startsWith("#")) {
+        const matches = [...trimmed.matchAll(/URI=(["'])([^"']+)\1/g)];
+        if (!matches.length) return line;
+        let updated = line;
+        for (const m of matches) {
+          const abs = resolveMaybeRelativeUrl(m[2], baseUrl);
+          if (abs) {
+            const signed = `/m/v?k=${encodeURIComponent(await signMediaToken(abs, "v", secret, locUrl))}`;
+            updated = updated.replace(m[0], `URI="${signed}"`);
+          }
+        }
+        return updated;
+      }
+
+      const abs = resolveMaybeRelativeUrl(trimmed, baseUrl);
+      if (!abs) return line;
+      return `/m/v?k=${encodeURIComponent(await signMediaToken(abs, "v", secret, locUrl))}`;
+    })
+  );
+  return out.join("\n");
+}
+
 async function handleSignedStream(url, request, env) {
-  const target = await verifyMediaToken(url.searchParams.get("k"), "v", env.APP_SECRET);
-  if (!target) return new Response("Forbidden", { status: 403 });
+  const media = await verifyMediaTokenData(url.searchParams.get("k"), "v", env.APP_SECRET);
+  if (!media) return new Response("Forbidden", { status: 403 });
+
+  let target = normalizeVideoUrl(media.url);
+  const locUrl = media.loc || "";
 
   try {
-    const reqHeaders = {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-      Referer: "https://viralkand.com/",
-      Accept: "*/*",
-      "Accept-Encoding": "identity",
-      Connection: "keep-alive",
-    };
-    const range = request.headers.get("Range");
-    if (range) reqHeaders["Range"] = range;
-    const ifRange = request.headers.get("If-Range");
-    if (ifRange) reqHeaders["If-Range"] = ifRange;
+    let upstream = await fetchMediaWithReferers(target, locUrl, request);
 
-    const upstream = await fetch(target, { headers: reqHeaders });
+    if ((!upstream || !upstream.ok || isHtmlUpstream(upstream)) && locUrl) {
+      const resolved = await resolveFreshVideoFromLoc(locUrl, env.DB, {});
+      if (resolved?.mp4 && resolved.mp4 !== target) {
+        try {
+          await upstream?.body?.cancel();
+        } catch {}
+        target = resolved.mp4;
+        upstream = await fetchMediaWithReferers(target, locUrl, request);
+      }
+    }
+
+    if (!upstream) {
+      return new Response("Stream unavailable", { status: 502, headers: { "Cache-Control": "no-store" } });
+    }
+
+    if (!upstream.ok || isHtmlUpstream(upstream)) {
+      const status = upstream.ok ? 502 : upstream.status;
+      try {
+        await upstream.body?.cancel();
+      } catch {}
+      return new Response("Stream unavailable", { status, headers: { "Cache-Control": "no-store" } });
+    }
+
+    if (isHlsUpstream(target, upstream)) {
+      const text = await upstream.text();
+      const base = upstream.url || target;
+      const rewritten = await rewriteHlsPlaylist(text, base, locUrl, env.APP_SECRET);
+      return new Response(rewritten, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/vnd.apple.mpegurl",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+
     const resHeaders = new Headers();
     for (const h of ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
       const val = upstream.headers.get(h);
       if (val) resHeaders.set(h, val);
     }
-    if (!resHeaders.has("content-type")) resHeaders.set("content-type", "video/mp4");
+
+    const ct = (resHeaders.get("content-type") || "").toLowerCase();
+    if (!ct || ct.includes("octet-stream") || ct.startsWith("text/plain")) {
+      if (/\.webm(?:[?#]|$)/i.test(target)) resHeaders.set("content-type", "video/webm");
+      else if (/\.ts(?:[?#]|$)/i.test(target)) resHeaders.set("content-type", "video/mp2t");
+      else resHeaders.set("content-type", "video/mp4");
+    }
+
     if (!resHeaders.has("accept-ranges")) resHeaders.set("accept-ranges", "bytes");
     resHeaders.set("Content-Disposition", "inline");
     resHeaders.set("X-Content-Type-Options", "nosniff");
@@ -1084,7 +1310,7 @@ async function handleSignedStream(url, request, env) {
       headers: resHeaders,
     });
   } catch {
-    return new Response("Stream unavailable", { status: 502 });
+    return new Response("Stream unavailable", { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }
 
@@ -1100,50 +1326,29 @@ async function handleSignedResolve(url, env) {
       )
         .bind(loc)
         .first();
-      if (row && row.mp4) {
+      if (row && row.mp4 && isLikelyDirectVideo(row.mp4)) {
         const [signed] = await signItemsForClient([row], env, null, true);
         return jsonResponse({ item: signed });
       }
     } catch {}
   }
 
-  try {
-    const html = await fetchTextLimited(loc, 180000, 6500);
-    const mp4Match = html.match(/https?:\/\/[^"'\s<>\\]+\.mp4(?:\?[^"'\s<>\\]*)?/i);
-    if (!mp4Match) return jsonResponse({ item: null });
+  const item = await resolveFreshVideoFromLoc(loc, env.DB, {});
+  if (!item) return jsonResponse({ item: null });
 
-    const posterMatch =
-      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
-      html.match(/poster=["']([^"']+)["']/i);
-    const titleMatch = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
-
-    const item = {
-      loc,
-      title: titleMatch ? cleanText(titleMatch[1]) : slugToTitle(loc),
-      desc: "",
-      thumb: posterMatch ? posterMatch[1].replace(/\\\//g, "/") : "",
-      mp4: mp4Match[0].replace(/\\\//g, "/"),
-      duration: 0,
-      date: "",
-    };
-
-    if (env.DB) {
-      try {
-        await saveItemsToD1(env.DB, [item], "resolved", "");
-        const saved = await env.DB.prepare(
-          `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE loc = ? LIMIT 1`
-        )
-          .bind(loc)
-          .first();
-        if (saved) item.id = saved.id;
-      } catch {}
-    }
-
-    const [signed] = await signItemsForClient([item], env, null, true);
-    return jsonResponse({ item: signed });
-  } catch {
-    return jsonResponse({ item: null });
+  if (env.DB) {
+    try {
+      const saved = await env.DB.prepare(
+        `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE loc = ? LIMIT 1`
+      )
+        .bind(loc)
+        .first();
+      if (saved) item.id = saved.id;
+    } catch {}
   }
+
+  const [signed] = await signItemsForClient([item], env, null, true);
+  return jsonResponse({ item: signed });
 }
 
 /* ---------------- D1 DATABASE ---------------- */
@@ -1251,7 +1456,7 @@ async function saveItemsToD1(db, items, sitemapUrl, lastmod) {
         item.title,
         item.desc || "",
         item.thumb || "",
-        item.mp4,
+        item.mp4 || "",
         item.duration || 0,
         item.date || "",
         sitemapUrl,
@@ -1267,8 +1472,8 @@ async function saveItemsToD1(db, items, sitemapUrl, lastmod) {
            ON CONFLICT(loc) DO UPDATE SET
              title = excluded.title,
              description = excluded.description,
-             thumb = excluded.thumb,
-             mp4 = excluded.mp4,
+             thumb = COALESCE(NULLIF(excluded.thumb, ''), videos.thumb),
+             mp4 = COALESCE(NULLIF(excluded.mp4, ''), videos.mp4),
              duration = excluded.duration,
              pub_date = excluded.pub_date,
              sitemap_url = excluded.sitemap_url`
@@ -1428,7 +1633,6 @@ async function queryD1Videos(db, tab, catConfig, query, limit) {
   const params = [];
 
   if (catConfig && catConfig.keywords?.length) {
-
     const kwOr = catConfig.keywords.map(() => "(title LIKE ? OR description LIKE ? OR loc LIKE ?)").join(" OR ");
     conditions.push(`(${kwOr})`);
     for (const kw of catConfig.keywords) {
@@ -1462,6 +1666,15 @@ async function queryD1Videos(db, tab, catConfig, query, limit) {
 
 /* ---------------- BACKGROUND SYNC LOGIC ---------------- */
 
+function lookupLastmod(liveIndex, smUrl) {
+  return (
+    liveIndex.get(smUrl) ||
+    liveIndex.get(smUrl.replace("://www.", "://")) ||
+    liveIndex.get(smUrl.replace("://", "://www.")) ||
+    ""
+  );
+}
+
 async function checkAndRefreshIfStale(env, sitemapUrls, ttlMs) {
   const db = env.DB;
   if (!db) return;
@@ -1481,7 +1694,7 @@ async function checkAndRefreshIfStale(env, sitemapUrls, ttlMs) {
     const liveIndex = await fetchIndexMap();
     const smUrl = needCheck[0];
     const st = stateMap.get(smUrl);
-    const liveLastmod = liveIndex.get(smUrl) || "";
+    const liveLastmod = lookupLastmod(liveIndex, smUrl);
 
     if (!st || !liveLastmod || st.lastmod !== liveLastmod) {
       const items = await fetchAndParseVideoSitemap(smUrl, 1200000);
@@ -1504,7 +1717,7 @@ async function syncLatestVideoSitemaps(env, force = false) {
 
   for (const smUrl of VIDEO_SITEMAPS) {
     const row = await env.DB.prepare(`SELECT lastmod FROM sync_state WHERE sitemap_url = ?`).bind(smUrl).first();
-    const liveLastmod = liveIndex.get(smUrl) || "";
+    const liveLastmod = lookupLastmod(liveIndex, smUrl);
 
     if (force || !row || (liveLastmod && row.lastmod !== liveLastmod)) {
       const items = await fetchAndParseVideoSitemap(smUrl, 1400000);
@@ -1565,17 +1778,20 @@ async function fetchAndParseVideoSitemap(url, maxBytes = 380000) {
     if (end === -1) break;
 
     const block = xml.slice(start, end);
-    const mp4 = extractTag(block, "video:content_loc");
+    const loc = extractTag(block, "loc");
+    const rawMp4 = extractTag(block, "video:content_loc");
+    const mp4 = normalizeVideoUrl(rawMp4);
+    const usableMp4 = isLikelyDirectVideo(mp4) ? mp4 : "";
 
-    if (mp4) {
+    if (usableMp4 || loc) {
       items.push({
-        loc: extractTag(block, "loc") || mp4,
-        title: extractTag(block, "video:title") || "Video",
+        loc: loc || usableMp4,
+        title: extractTag(block, "video:title") || (loc ? slugToTitle(loc) : "Video"),
         desc: extractTag(block, "video:description") || "",
         thumb: extractTag(block, "video:thumbnail_loc") || "",
-        mp4,
+        mp4: usableMp4,
         duration: Number(extractTag(block, "video:duration")) || 0,
-        date: extractTag(block, "video:publication_date") || "",
+        date: extractTag(block, "video:publication_date") || extractTag(block, "lastmod") || "",
       });
     }
     pos = end + 6;
@@ -1591,7 +1807,8 @@ async function fetchTextLimited(url, maxBytes = 380000, timeoutMs = 12000) {
   try {
     const res = await fetch(url, {
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         Accept: "application/xml, text/xml, text/html, */*",
         "Accept-Language": "en-US,en;q=0.9",
       },
@@ -1663,7 +1880,7 @@ function cleanText(str) {
   }
   return str
     .trim()
-    .replace(/&amp;/g, "&")
+    .replace(/&amp;|&#038;|&#38;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
@@ -1700,16 +1917,13 @@ function jsonResponse(data, status = 200, extraHeaders = {}) {
     },
   });
 }
+
 /* =====================================================
    INDIANVIDEOS TELEGRAM BOT WEBHOOK
    ===================================================== */
 
 async function handleTelegramWebhook(request, env, url) {
-  // 1. Security verification
-  const secret = request.headers.get(
-    "X-Telegram-Bot-Api-Secret-Token"
-  ) || "";
-
+  const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
   if (!env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET) {
     return new Response("Unauthorized", { status: 401 });
   }
@@ -1718,9 +1932,7 @@ async function handleTelegramWebhook(request, env, url) {
     return new Response("BOT_TOKEN not configured", { status: 500 });
   }
 
-  // 2. Read Telegram update
   let update;
-
   try {
     update = await request.json();
   } catch {
@@ -1733,22 +1945,16 @@ async function handleTelegramWebhook(request, env, url) {
 
   if (!chatId) return new Response("OK");
 
-  // 3. Commands
   let reply = "";
 
   if (/^\/start(?:@\w+)?(?:\s|$)/i.test(text)) {
-    const firstName = String(message?.from?.first_name || "Friend")
-      .replace(/[<>&]/g, "")
-      .slice(0, 40);
-
     reply =
-       `🔞 INDIANVIDEOS\n\n` +
-  `YOUR PRIVATE ENTERTAINMENT ZONE\n\n` +
-  `Welcome to your exclusive entertainment zone!\n\n` +
-  `🔥 Explore. Discover. Enjoy.\n\n` +
-  `🔞 Sirf 18+ adults ke liye.\n\n` +
-  `⚡ Ready? Enter your zone now!`;
-
+      `🔞 INDIANVIDEOS\n\n` +
+      `YOUR PRIVATE ENTERTAINMENT ZONE\n\n` +
+      `Welcome to your exclusive entertainment zone!\n\n` +
+      `🔥 Explore. Discover. Enjoy.\n\n` +
+      `🔞 Sirf 18+ adults ke liye.\n\n` +
+      `⚡ Ready? Enter your zone now!`;
   } else if (/^\/help(?:@\w+)?(?:\s|$)/i.test(text)) {
     reply =
       `📖 INDIANVIDEOS HELP\n\n` +
@@ -1756,52 +1962,29 @@ async function handleTelegramWebhook(request, env, url) {
       `/start – Start the bot\n` +
       `/help – Show help\n\n` +
       `Enjoy your experience! ❤️`;
-
   } else {
-    reply =
-      `👋 Hello!\n\n` +
-      `Indianvideos open karne ke liye neeche button dabayein.`;
+    reply = `👋 Hello!\n\nIndianvideos open karne ke liye neeche button dabayein.`;
   }
 
-  // 4. Send Telegram message
   try {
-    const response = await fetch(
-      `https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
+    const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: reply,
+        disable_web_page_preview: true,
+        reply_markup: {
+          inline_keyboard: [[{ text: "⚡ ENTER NOW", web_app: { url: url.origin } }]],
         },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: reply,
-          disable_web_page_preview: true,
-          reply_markup: {
-            inline_keyboard: [
-              [
-                {
-                  text: "⚡ ENTER NOW",
-                  web_app: {
-                    url: url.origin
-                  }
-                }
-              ]
-            ]
-          }
-        })
-      }
-    );
+      }),
+    });
 
     if (!response.ok) {
-      const error = await response.text();
-      console.error("Telegram API error:", error);
       return new Response("Telegram API failed", { status: 502 });
     }
-
     return new Response("OK");
-
-  } catch (error) {
-    console.error("Telegram webhook error:", error);
+  } catch {
     return new Response("Internal error", { status: 500 });
   }
 }
