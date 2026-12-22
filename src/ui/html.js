@@ -1,4 +1,3 @@
-
 import { TOP_TABS, CATEGORIES } from "../text.js";
 import { getStyles } from "./styles.js";
 import { getClientScript } from "./client.js";
@@ -73,6 +72,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
   <script type="application/ld+json">${schemaJson}</script>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
 
   <style>${getStyles()}</style>
 </head>
@@ -182,7 +182,6 @@ export function renderHtml(origin, initialData, sharedVideo) {
     </div>
   </div>
 
-  
   <!-- Cinema Video Stream Frame Modal -->
   <div class="modal" id="playerModal" role="dialog" aria-modal="true">
     <div class="player-shell">
@@ -236,7 +235,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
       </div>
     </div>
   </div>
-  
+
   <div class="toast" id="toast">Link Copied!</div>
 
   <script>${getClientScript({ tabsJson, catsJson, initialJson, sharedJson })}</script>
