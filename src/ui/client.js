@@ -309,6 +309,7 @@ function startAccessGate() {
     const bufferingOverlay = document.getElementById("bufferingOverlay");
     const modalTitle = document.getElementById("modalTitle");
     const modalDesc = document.getElementById("modalDesc");
+    const playerAdSlot = document.getElementById("playerAdSlot");
     const shareModalBtn = document.getElementById("shareModalBtn");
     const fsBtn = document.getElementById("fsBtn");
     const backModal = document.getElementById("backModal");
@@ -394,6 +395,39 @@ function startAccessGate() {
       if (navigator.share) {
         navigator.share({ title: item.title, url: fullUrl }).catch(() => {});
       }
+    }
+
+    /* ---------------- ADSTERRA PLAYER BANNER SLOT ---------------- */
+
+    function clearPlayerBannerAd() {
+      if (playerAdSlot) playerAdSlot.innerHTML = "";
+    }
+
+    function loadPlayerBannerAd() {
+      if (!playerAdSlot) return;
+      playerAdSlot.innerHTML = "";
+      const frame = document.createElement("iframe");
+      frame.width = "300";
+      frame.height = "250";
+      frame.frameBorder = "0";
+      frame.scrolling = "no";
+      frame.style.cssText =
+        "width:300px;max-width:100%;height:250px;border:0;overflow:hidden;border-radius:12px;background:transparent;display:block;margin:0 auto;";
+      frame.srcdoc =
+        "<!DOCTYPE html><html><head><meta charset='utf-8'></head>" +
+        "<body style='margin:0;padding:0;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden;'>" +
+        "<script>" +
+        "atOptions = {" +
+        "'key' : 'f6d71b33b548a23b325332bae957d639'," +
+        "'format' : 'iframe'," +
+        "'height' : 250," +
+        "'width' : 300," +
+        "'params' : {}" +
+        "};" +
+        "</scr" + "ipt>" +
+        "<script data-cfasync='false' src='https://carwheelcn.com/22/f6d71b33b548a23b325332bae957d639'></scr" + "ipt>" +
+        "</body></html>";
+      playerAdSlot.appendChild(frame);
     }
 
     /* ---------------- HLS + VIDEO SOURCE ATTACHMENT & AUTO-RETRY ---------------- */
@@ -1606,6 +1640,7 @@ function startAccessGate() {
       attachVideoSource(videoPlayer, item, handleModalVideoFatalError);
       modal.classList.add("open");
       document.body.style.overflow = "hidden";
+      loadPlayerBannerAd();
       if (item.sharePath && !tgApp) {
         try { history.replaceState(null, "", item.sharePath); } catch {}
       }
@@ -1802,6 +1837,7 @@ function startAccessGate() {
       modal.classList.remove("open");
       bufferingOverlay.classList.remove("show");
       playerPoster.classList.remove("hidden");
+      clearPlayerBannerAd();
       cleanupVideoElement(videoPlayer);
       videoPlayer.pause();
       videoPlayer.removeAttribute("src");
