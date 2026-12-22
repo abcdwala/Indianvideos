@@ -232,6 +232,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
 
       <div class="player-info">
         <div class="player-desc" id="modalDesc"></div>
+        <div id="playerAdSlot" style="margin-top:14px;min-height:250px;display:flex;align-items:center;justify-content:center;width:100%;"></div>
       </div>
     </div>
   </div>
