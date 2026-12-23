@@ -21,7 +21,7 @@ export default {
       let sharedVideo = null;
       const startParam = url.searchParams.get("tgWebAppStartParam") || "";
       if (startParam) {
-        sharedVideo = await resolveSharedStartParam(startParam, env, false);
+        sharedVideo = await resolveSharedStartParam(startParam, env, false, "");
       } else if (url.pathname.startsWith("/v/")) {
         sharedVideo = await resolveSharedPostFromPath(url.pathname, env, false);
       }
@@ -77,7 +77,9 @@ export default {
       const p = (url.searchParams.get("p") || "").trim();
       const reqUser = await resolveRequestUser(request, env);
       const access = await getUserAccessState(env.DB, reqUser, env);
-      const item = p ? await resolveSharedStartParam(p, env, access.isAdmin || access.isPremium) : null;
+      const item = p
+        ? await resolveSharedStartParam(p, env, access.isAdmin || access.isPremium, reqUser.verifiedUser?.id ? String(reqUser.verifiedUser.id) : "")
+        : null;
       return jsonResponse({ item }, 200, { "Cache-Control": "no-store" });
     }
 
@@ -232,6 +234,8 @@ async function getAppSettings(db) {
     qr_code: "",
     support_username: "",
     adsgram_block_id: "int-64351",
+    share_reward_enabled: "1",
+    share_reward_videos: "5",
     broadcast_active: "0",
     broadcast_title: "",
     broadcast_message: "",
@@ -270,10 +274,14 @@ async function getUserAccessState(db, reqUser, env) {
   const settings = await getAppSettings(db);
   const freeLimit = Math.max(0, Number(settings.free_daily_limit ?? 5));
   const adsPerVideo = Math.max(1, Math.min(10, Number(settings.ads_per_video ?? 1) || 1));
+  const shareRewardEnabled = settings.share_reward_enabled !== "0";
+  const shareRewardPerShare = Math.max(1, Math.min(100, Number(settings.share_reward_videos ?? 5) || 5));
   const isAdmin = isAdminId(reqUser.tgUserId, env);
 
   let premiumRow = null;
   let usedToday = 0;
+  let shareCredits = 0;
+  let totalShares = 0;
 
   if (db) {
     try {
@@ -283,6 +291,13 @@ async function getUserAccessState(db, reqUser, env) {
           .prepare(`SELECT user_id, plan_label, granted_at, expires_at FROM premium_users WHERE user_id = ? LIMIT 1`)
           .bind(reqUser.tgUserId)
           .first();
+
+        const rewardRow = await db
+          .prepare(`SELECT bonus_credits, total_shares FROM share_rewards WHERE user_id = ? LIMIT 1`)
+          .bind(reqUser.tgUserId)
+          .first();
+        shareCredits = Math.max(0, Number(rewardRow?.bonus_credits || 0));
+        totalShares = Math.max(0, Number(rewardRow?.total_shares || 0));
       }
       const usageRow = await db
         .prepare(`SELECT COUNT(*) AS cnt FROM watched_videos WHERE user_key = ? AND date_ist = ?`)
@@ -290,6 +305,15 @@ async function getUserAccessState(db, reqUser, env) {
         .first();
       usedToday = Number(usageRow?.cnt || 0);
     } catch {}
+  }
+
+  let refCode = "";
+  let shareTag = "";
+  if (reqUser.tgUserId && /^\d+$/.test(reqUser.tgUserId)) {
+    const refSig = await shortHashHex(`ref:${reqUser.tgUserId}:${env.APP_SECRET || ""}`, 8);
+    const uSig = await shortHashHex(`u:${reqUser.tgUserId}:${env.APP_SECRET || ""}`, 6);
+    refCode = `ref_${reqUser.tgUserId}_${refSig}`;
+    shareTag = `u${reqUser.tgUserId}_${uSig}`;
   }
 
   const isPremium = Boolean(premiumRow && Number(premiumRow.expires_at) > now);
@@ -311,6 +335,14 @@ async function getUserAccessState(db, reqUser, env) {
     qrCode: settings.qr_code || "",
     supportUsername: settings.support_username || "",
     adsgramBlockId: settings.adsgram_block_id || "int-64351",
+    shareReward: {
+      enabled: shareRewardEnabled,
+      perShare: shareRewardPerShare,
+      credits: shareCredits,
+      totalShares,
+      refCode,
+      shareTag,
+    },
     broadcast: {
       active: settings.broadcast_active === "1" && Boolean((settings.broadcast_message || "").trim()),
       title: settings.broadcast_title || "Announcement",
@@ -424,6 +456,7 @@ async function handleApiWatch(request, env) {
   const mediaKey = await shortHashHex(payload.loc || payload.mp4 || payload.title || "v", 16);
 
   let showAd = false;
+  let usedShareCredit = false;
 
   if (!canBypass && !forceRefresh) {
     let alreadyWatched = false;
@@ -448,6 +481,30 @@ async function handleApiWatch(request, env) {
         }
         access.usedToday += 1;
         showAd = false;
+      } else if (
+        env.DB &&
+        access.shareReward?.enabled &&
+        access.shareReward.credits > 0 &&
+        reqUser.tgUserId
+      ) {
+        const deduct = await env.DB.prepare(
+          `UPDATE share_rewards SET bonus_credits = bonus_credits - 1, updated_at = ? WHERE user_id = ? AND bonus_credits > 0`
+        )
+          .bind(Date.now(), reqUser.tgUserId)
+          .run();
+
+        if (deduct?.meta?.changes > 0) {
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO watched_videos (user_key, date_ist, media_key, created_at) VALUES (?, ?, ?, ?)`
+          )
+            .bind(reqUser.userKey, access.dateIst, mediaKey, Date.now())
+            .run();
+          access.shareReward.credits = Math.max(0, access.shareReward.credits - 1);
+          usedShareCredit = true;
+          showAd = false;
+        } else {
+          showAd = true;
+        }
       } else {
         showAd = true;
       }
@@ -510,6 +567,7 @@ async function handleApiWatch(request, env) {
     {
       allowed: true,
       showAd,
+      usedShareCredit,
       adsPerVideo: showAd ? access.adsPerVideo : 0,
       playPath,
       isHls: isHlsUrl(mp4),
@@ -566,6 +624,8 @@ async function handleAdminRoutes(request, url, env) {
     const supportUsername = String(body.support_username || "").trim().replace(/^@+/, "");
     const qrCode = String(body.qr_code || "").trim();
     const adsgramBlockId = String(body.adsgram_block_id || "int-64351").trim() || "int-64351";
+    const shareRewardEnabled = body.share_reward_enabled === false || body.share_reward_enabled === "0" ? "0" : "1";
+    const shareRewardVideos = Math.max(1, Math.min(100, parseInt(body.share_reward_videos, 10) || 5));
 
     if (qrCode.length > 350000) {
       return jsonResponse({ error: "QR image too large. Please use a smaller image." }, 400);
@@ -593,6 +653,14 @@ async function handleAdminRoutes(request, url, env) {
         `INSERT INTO app_settings (key, value, updated_at) VALUES ('adsgram_block_id', ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
       ).bind(adsgramBlockId, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('share_reward_enabled', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(shareRewardEnabled, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('share_reward_videos', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(String(shareRewardVideos), now),
     ]);
 
     return jsonResponse({ ok: true });
@@ -653,7 +721,7 @@ async function handleAdminRoutes(request, url, env) {
     const message = String(body.message || "").trim();
     const btnText = String(body.btn_text || "").trim().slice(0, 40);
     const rawBtnUrl = String(body.btn_url || "").trim().slice(0, 300);
-    const btnUrl = /^https?:\/\//i.test(rawBtnUrl) ? rawBtnUrl : "";
+    const btnUrl = /^https?:\/\/|^tg:\/\//i.test(rawBtnUrl) ? rawBtnUrl : "";
     const includeAppBtn = body.include_app_btn !== false;
     const afterId = String(body.after_id || "").trim();
 
@@ -1129,18 +1197,72 @@ async function resolveFreshVideoFromLoc(loc, db, meta = {}) {
   }
 }
 
-/* ---------------- TELEGRAM STARTAPP & SHARED POST RESOLUTION ---------------- */
+/* ---------------- TELEGRAM STARTAPP, SHARE REWARDS & SHARED POSTS ---------------- */
 
-async function resolveSharedStartParam(startParam, env, canBypassLimit = false) {
+async function creditShareRewardIfValid(db, sharerId, sharerSig, visitorTgId, env) {
+  if (!db || !sharerId || !sharerSig || !visitorTgId) return false;
+  if (String(sharerId) === String(visitorTgId)) return false;
+
+  try {
+    const expectedU = await shortHashHex(`u:${sharerId}:${env.APP_SECRET || ""}`, 6);
+    const expectedRef = await shortHashHex(`ref:${sharerId}:${env.APP_SECRET || ""}`, 8);
+    if (sharerSig.toLowerCase() !== expectedU && sharerSig.toLowerCase() !== expectedRef) {
+      return false;
+    }
+
+    const settings = await getAppSettings(db);
+    if (settings.share_reward_enabled === "0") return false;
+    const rewardVideos = Math.max(1, Math.min(100, Number(settings.share_reward_videos ?? 5) || 5));
+
+    await ensureSchema(db);
+    const now = Date.now();
+    const claim = await db
+      .prepare(`INSERT OR IGNORE INTO share_claims (sharer_id, visitor_id, created_at) VALUES (?, ?, ?)`)
+      .bind(String(sharerId), String(visitorTgId), now)
+      .run();
+
+    if (!claim?.meta?.changes) return false;
+
+    await db
+      .prepare(
+        `INSERT INTO share_rewards (user_id, bonus_credits, total_shares, updated_at)
+         VALUES (?, ?, 1, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           bonus_credits = share_rewards.bonus_credits + excluded.bonus_credits,
+           total_shares = share_rewards.total_shares + 1,
+           updated_at = excluded.updated_at`
+      )
+      .bind(String(sharerId), rewardVideos, now)
+      .run();
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveSharedStartParam(startParam, env, canBypassLimit = false, visitorTgId = "") {
   try {
     if (!startParam) return null;
 
-    const vkMatch = startParam.match(/^vk_(\d+)_([0-9a-f]{8})$/i);
+    const refMatch = startParam.match(/^ref_(\d+)_([0-9a-f]{8})$/i);
+    if (refMatch) {
+      if (visitorTgId && env.DB) {
+        await creditShareRewardIfValid(env.DB, refMatch[1], refMatch[2], visitorTgId, env);
+      }
+      return null;
+    }
+
+    const vkMatch = startParam.match(/^vk_(\d+)_([0-9a-f]{8})(?:_u(\d+)_([0-9a-f]{6}))?$/i);
     if (vkMatch && env.DB) {
       const id = Number(vkMatch[1]);
       const expectedSig = await shortHashHex(`${id}:${env.APP_SECRET || ""}`, 8);
 
       if (vkMatch[2].toLowerCase() === expectedSig) {
+        if (vkMatch[3] && vkMatch[4] && visitorTgId) {
+          await creditShareRewardIfValid(env.DB, vkMatch[3], vkMatch[4], visitorTgId, env);
+        }
+
         await ensureSchema(env.DB);
         const row = await env.DB.prepare(
           `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE id = ? LIMIT 1`
@@ -1158,14 +1280,20 @@ async function resolveSharedStartParam(startParam, env, canBypassLimit = false) 
       }
     }
 
-    if (/^vks_[0-9a-f]{16}$/i.test(startParam)) {
-      let row = SHARE_MEM.get(startParam) || null;
+    const vksMatch = startParam.match(/^(vks_[0-9a-f]{16})(?:_u(\d+)_([0-9a-f]{6}))?$/i);
+    if (vksMatch) {
+      const code = vksMatch[1];
+      if (vksMatch[2] && vksMatch[3] && visitorTgId && env.DB) {
+        await creditShareRewardIfValid(env.DB, vksMatch[2], vksMatch[3], visitorTgId, env);
+      }
+
+      let row = SHARE_MEM.get(code) || null;
       if (!row && env.DB) {
         await ensureSchema(env.DB);
         row = await env.DB.prepare(
           `SELECT loc, title, description AS desc, thumb, mp4, duration FROM share_links WHERE code = ? LIMIT 1`
         )
-          .bind(startParam)
+          .bind(code)
           .first();
       }
       if (row) {
@@ -1596,6 +1724,18 @@ async function ensureSchema(db) {
       is_blocked INTEGER DEFAULT 0,
       last_seen INTEGER NOT NULL,
       created_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS share_rewards (
+      user_id TEXT PRIMARY KEY,
+      bonus_credits INTEGER DEFAULT 0,
+      total_shares INTEGER DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS share_claims (
+      sharer_id TEXT NOT NULL,
+      visitor_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (sharer_id, visitor_id)
     )`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_videos_pub_date ON videos(pub_date)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_videos_duration ON videos(duration)`),
