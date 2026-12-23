@@ -52,6 +52,9 @@ export function renderHtml(origin, initialData, sharedVideo) {
   <meta name="referrer" content="same-origin" />
   <meta name="theme-color" content="#07090e" />
 
+  <link rel="preconnect" href="https://telegram.org" crossorigin />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+
   <title>${escapeHtml(pageTitleText)}</title>
   <meta name="description" content="${escapeHtml(pageDescText)}" />
   <meta name="keywords" content="Indianvideos, desi videos, indian mms, viral videos, hindi audio videos, bhabhi videos, desi clips" />
@@ -90,6 +93,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
       </div>
 
       <div class="top-right-actions">
+        <button class="free-pill-btn" id="shareRewardTopBtn" title="Share & Get Ad-Free Videos">🎁 Free</button>
         <button class="vip-pill-btn" id="vipTopBtn" title="Premium Plans">💎 VIP</button>
         <button class="admin-top-btn" id="adminTopBtn">👑 Admin</button>
         <button class="menu-btn" id="menuBtn" aria-label="Open Categories Menu" aria-expanded="false" aria-controls="catDrawer">
@@ -148,6 +152,18 @@ export function renderHtml(origin, initialData, sharedVideo) {
 
     <!-- Home & Trending Feed -->
     <section class="feed-section" id="feedSection">
+      <!-- Share & Get Ads-Free Compact Bar -->
+      <div class="share-earn-bar" id="shareEarnBar">
+        <div class="se-left">
+          <div class="se-badge">🎁</div>
+          <div class="se-text">
+            <div class="se-title" id="seBarTitle">Share & Get 5 Ad-Free Videos!</div>
+            <div class="se-sub" id="seBarSub">Bonus Ad-Free Credits: 0 • 1 Share = 5 Videos</div>
+          </div>
+        </div>
+        <button class="btn active se-btn" id="seBarBtn" type="button">Share 🚀</button>
+      </div>
+
       <div class="quick-cats-wrap" id="quickCatsStrip" aria-label="Quick Categories"></div>
 
       <div class="hero-spotlight" id="heroSpotlight"></div>
@@ -175,7 +191,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
     <!-- Instagram-Style Shorts Feed -->
     <section class="shorts-view" id="shortsView" aria-label="Shorts Player"></section>
 
-    <!-- Me (Telegram Profile + Plans + QR + Support) -->
+    <!-- Me (Telegram Profile + Share & Earn + Plans + QR + Support) -->
     <section class="me-view" id="meView" aria-label="My Profile"></section>
   </main>
 
@@ -192,6 +208,17 @@ export function renderHtml(origin, initialData, sharedVideo) {
       <button class="nav-tab" data-nav="me"><span>👤</span><span>Me</span></button>
     </div>
   </nav>
+
+  <!-- Share & Earn Modal -->
+  <div class="sheet-modal" id="shareEarnModal" role="dialog" aria-modal="true">
+    <div class="sheet-box bc-popup-box">
+      <div class="sheet-head">
+        <h2>🎁 Share & Get Ad-Free Videos</h2>
+        <button class="cat-close-btn" id="closeShareEarnModal">✕</button>
+      </div>
+      <div class="sheet-body" id="shareEarnModalBody"></div>
+    </div>
+  </div>
 
   <!-- Website Broadcast Popup Modal -->
   <div class="sheet-modal" id="broadcastPopup" role="dialog" aria-modal="true">
@@ -265,6 +292,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
         <button class="btn" id="skipBackBtn" type="button">↶ 10s</button>
         <button class="btn" id="playPauseBtn" type="button">▶ Play</button>
         <button class="btn" id="skipForwardBtn" type="button">10s ↷</button>
+        <button class="btn" id="nextVideoBtn" type="button">Next ⏭</button>
 
         <label for="playbackSpeed">Speed</label>
         <select id="playbackSpeed">
@@ -280,6 +308,9 @@ export function renderHtml(origin, initialData, sharedVideo) {
       </div>
 
       <div class="player-info">
+        <div class="desc-toggle-wrap" id="descToggleWrap">
+          <button class="desc-toggle-btn" id="descToggleBtn" type="button">📝 Show Description ▾</button>
+        </div>
         <div class="player-desc" id="modalDesc"></div>
         <div class="player-upnext" id="playerUpNext"></div>
         <div id="playerAdSlot" style="margin-top:14px;min-height:250px;display:flex;align-items:center;justify-content:center;width:100%;"></div>
