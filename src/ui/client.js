@@ -7,6 +7,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     const SAVED_KEY = "vk_saved_videos_v1";
     const RECENT_KEY = "vk_recent_videos_v1";
     const BC_DISMISS_KEY = "vk_bc_dismissed_v1";
+    const ME_CACHE_KEY = "vk_me_cache_v1";
+    const CHANNEL_OK_KEY = "indianvideos_ch_ok_ts";
 
     const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tgApp) {
@@ -69,7 +71,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       try {
         const p = new URLSearchParams(window.location.search);
         const qId = p.get("tg_id") || p.get("user_id");
-        if (qId && /^\\d+$/.test(qId)) {
+        if (qId && /^[0-9]+$/.test(qId)) {
           const u = { id: Number(qId), first_name: p.get("first_name") || "Telegram User", username: p.get("username") || "" };
           localStorage.setItem("vk_tg_user", JSON.stringify(u));
           return u;
@@ -90,9 +92,15 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       return h;
     }
 
+    function isSafeUrl(u) {
+      const s = String(u || "").trim().toLowerCase();
+      return s.startsWith("https://") || s.startsWith("http://") || s.startsWith("tg://");
+    }
+
     function openExternalSafe(urlStr) {
-      if (!/^https?:\\/\\/|^tg:\\/\\//i.test(urlStr || "")) return;
-      if (tgApp && /^https:\\/\\/t\\.me\\//i.test(urlStr) && typeof tgApp.openTelegramLink === "function") {
+      if (!isSafeUrl(urlStr)) return;
+      const lower = String(urlStr || "").trim().toLowerCase();
+      if (tgApp && lower.startsWith("https://t.me/") && typeof tgApp.openTelegramLink === "function") {
         tgApp.openTelegramLink(urlStr);
       } else if (tgApp && typeof tgApp.openLink === "function") {
         tgApp.openLink(urlStr);
@@ -101,10 +109,11 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       }
     }
 
-    // ===== 18+ AGE CONFIRMATION + TELEGRAM CHANNEL GATE =====
+    // ===== 18+ AGE CONFIRMATION + TELEGRAM CHANNEL GATE (WITH 10-MIN SESSION CACHE) =====
     const AGE_STORAGE_KEY = "indianvideos_18plus_accepted";
     const REQUIRED_CHANNEL = "https://t.me/indianbackupbot";
     let ageConfirmed = localStorage.getItem(AGE_STORAGE_KEY) === "yes";
+    let appBooted = false;
 
     const accessGate = document.createElement("div");
     accessGate.id = "indianvideosAccessGate";
@@ -136,10 +145,12 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       gateStatus.textContent = status || "";
     }
 
-    async function verifyChannelMembership() {
-      gatePrimary.disabled = true;
-      gateSecondary.disabled = true;
-      gateStatus.textContent = "Checking membership...";
+    async function verifyChannelMembership(silentBackground = false) {
+      if (!silentBackground) {
+        gatePrimary.disabled = true;
+        gateSecondary.disabled = true;
+        gateStatus.textContent = "Checking membership...";
+      }
       try {
         if (!tgApp || !tgApp.initData) throw new Error("Please open this Mini App inside Telegram.");
         const response = await fetch("/api/channel-check", {
@@ -150,12 +161,17 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         });
         const data = await response.json();
         if (response.ok && data.ok && data.member === true) {
+          try { sessionStorage.setItem(CHANNEL_OK_KEY, String(Date.now())); } catch {}
           accessGate.style.display = "none";
-          startExistingApp();
+          if (!appBooted) startExistingApp();
           return;
         }
+        try { sessionStorage.removeItem(CHANNEL_OK_KEY); } catch {}
         throw new Error(data.error || "Please join the channel first.");
       } catch (error) {
+        if (silentBackground) {
+          try { sessionStorage.removeItem(CHANNEL_OK_KEY); } catch {}
+        }
         showAccessGate("Join Our Telegram Channel", "Join our official channel and then verify your membership.", "Join Channel", "Verify Membership", error.message || "Verification failed.");
       } finally {
         gatePrimary.disabled = false;
@@ -172,14 +188,22 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       }
       openExternalSafe(REQUIRED_CHANNEL);
     });
-    gateSecondary.addEventListener("click", verifyChannelMembership);
+    gateSecondary.addEventListener("click", () => verifyChannelMembership(false));
 
     function startAccessGate() {
       if (!ageConfirmed) {
         showAccessGate("Age Confirmation", "This platform is intended only for adults aged 18 or above. Are you 18 years or older?", "I am 18 or older", "", "");
         return;
       }
-      verifyChannelMembership();
+      let cachedTs = 0;
+      try { cachedTs = Number(sessionStorage.getItem(CHANNEL_OK_KEY) || 0); } catch {}
+      if (tgApp && tgApp.initData && cachedTs && Date.now() - cachedTs < 10 * 60 * 1000) {
+        accessGate.style.display = "none";
+        startExistingApp();
+        verifyChannelMembership(true);
+        return;
+      }
+      verifyChannelMembership(false);
     }
 
     function formatIstTime(ms) {
@@ -222,7 +246,6 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     const shortsView = document.getElementById("shortsView");
     const meView = document.getElementById("meView");
     const quickCatsStrip = document.getElementById("quickCatsStrip");
-    const heroSpotlight = document.getElementById("heroSpotlight");
     const recentStripWrap = document.getElementById("recentStripWrap");
     const recentStrip = document.getElementById("recentStrip");
     const clearRecentBtn = document.getElementById("clearRecentBtn");
@@ -390,11 +413,12 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
       const howBox = document.createElement("div");
       howBox.className = "se-how";
-      howBox.textContent =
-        "1. Share your link (or any video link) with friends on Telegram.\\n" +
-        "2. When a new friend opens your link, you instantly get +" + sr.perShare + " Ad-Free Video Credits!\\n" +
-        "3. Credits automatically unlock videos with NO ADS once your daily free views finish.";
       howBox.style.whiteSpace = "pre-line";
+      howBox.textContent = [
+        "1. Share your link (or any video link) with friends on Telegram.",
+        "2. When a new friend opens your link, you instantly get +" + sr.perShare + " Ad-Free Video Credits!",
+        "3. Credits automatically unlock videos with NO ADS once your daily free views finish."
+      ].join(String.fromCharCode(10));
 
       const linkBox = document.createElement("div");
       linkBox.className = "se-link-box";
@@ -580,7 +604,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         return;
       }
 
-      const validLink = /^https?:\\/\\/|^tg:\\/\\//i.test(bc.btnUrl || "") ? bc.btnUrl : "";
+      const validLink = isSafeUrl(bc.btnUrl) ? bc.btnUrl : "";
       if (bc.style === "popup") {
         broadcastBanner.classList.remove("show");
         bcPopupTitle.textContent = "📢 " + (bc.title || "Announcement");
@@ -643,7 +667,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       if (item && item.startParam) {
         let param = item.startParam;
         const sr = getShareRewardInfo();
-        if (sr.enabled && sr.shareTag && /^(vk_|vks_)/i.test(param) && !/_u\\d+_/i.test(param)) {
+        if (sr.enabled && sr.shareTag && /^(vk_|vks_)/i.test(param) && !/_u[0-9]+_/i.test(param)) {
           param = param + "_" + sr.shareTag;
         }
         return TG_BOT_URL + "?startapp=" + encodeURIComponent(param);
@@ -719,7 +743,6 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       }
       if (videoEl.getAttribute("src") !== item.playPath) {
         videoEl.src = item.playPath;
-        try { videoEl.load(); } catch {}
       }
     }
 
@@ -745,20 +768,33 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     /* ---------------- ACCOUNT / ACCESS / WATCH UNLOCK ---------------- */
 
+    function applyMeData(data) {
+      if (!data) return;
+      meState = data;
+      if (data.access && data.access.adsgramBlockId) initAdsgram(data.access.adsgramBlockId);
+      if (data.access && data.access.isAdmin) adminTopBtn.classList.add("show");
+      if (data.access && (data.access.isAdmin || data.access.isPremium)) {
+        vipTopBtn.textContent = data.access.isAdmin ? "👑 Admin" : "💎 VIP Active";
+      }
+      renderShareEarnUi();
+      renderWebsiteBroadcast();
+      if (activeNav === "me") renderMeProfile();
+    }
+
+    function hydrateCachedMeState() {
+      try {
+        const raw = localStorage.getItem(ME_CACHE_KEY);
+        if (raw) applyMeData(JSON.parse(raw));
+      } catch {}
+    }
+
     async function fetchMeState() {
       try {
         const res = await fetch("/api/me", { headers: tgHeaders() });
         if (!res.ok) return;
         const data = await res.json();
-        meState = data;
-        if (data.access && data.access.adsgramBlockId) initAdsgram(data.access.adsgramBlockId);
-        if (data.access && data.access.isAdmin) adminTopBtn.classList.add("show");
-        if (data.access && (data.access.isAdmin || data.access.isPremium)) {
-          vipTopBtn.textContent = data.access.isAdmin ? "👑 Admin" : "💎 VIP Active";
-        }
-        renderShareEarnUi();
-        renderWebsiteBroadcast();
-        if (activeNav === "me") renderMeProfile();
+        try { localStorage.setItem(ME_CACHE_KEY, JSON.stringify(data)); } catch {}
+        applyMeData(data);
       } catch {}
     }
 
@@ -786,7 +822,10 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         } catch {}
       }
 
-      if (!item.watchKey) return { allowed: false };
+      if (!item.watchKey) {
+        showToast("Video link expired");
+        return { allowed: false };
+      }
 
       try {
         let res = await fetch("/api/watch", {
@@ -794,11 +833,11 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           headers: tgHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ watchKey: item.watchKey }),
         });
-        let data = await res.json();
+        let data = await res.json().catch(() => ({}));
 
         if (!data.allowed && res.status === 403 && item.startParam) {
           const sr = await fetch("/api/start?p=" + encodeURIComponent(item.startParam), { headers: tgHeaders() });
-          const sd = await sr.json();
+          const sd = await sr.json().catch(() => ({}));
           if (sd && sd.item && sd.item.watchKey) {
             item.watchKey = sd.item.watchKey;
             res = await fetch("/api/watch", {
@@ -806,21 +845,22 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
               headers: tgHeaders({ "Content-Type": "application/json" }),
               body: JSON.stringify({ watchKey: item.watchKey }),
             });
-            data = await res.json();
+            data = await res.json().catch(() => ({}));
           }
         }
 
         if (data.access) {
           meState.access = data.access;
+          try { localStorage.setItem(ME_CACHE_KEY, JSON.stringify(meState)); } catch {}
           renderShareEarnUi();
         }
         if (data.plans) meState.plans = data.plans;
-        if (!data.allowed) {
+        if (!data.allowed || !data.playPath) {
           showToast(data.error || "Video unavailable");
           return { allowed: false };
         }
         if (data.usedShareCredit) {
-          const left = data.access?.shareReward?.credits ?? 0;
+          const left = data.access && data.access.shareReward ? data.access.shareReward.credits : 0;
           showToast("🎁 Share credit used! (" + left + " left)");
         }
         item.playPath = data.playPath;
@@ -828,7 +868,10 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         if (data.thumbPath) item.thumbPath = data.thumbPath;
         if (data.startParam) item.startParam = data.startParam;
         return { allowed: true, showAd: Boolean(data.showAd), adsPerVideo: Number(data.adsPerVideo || 1), item };
-      } catch { return { allowed: false }; }
+      } catch {
+        showToast("Network error, please try again");
+        return { allowed: false };
+      }
     }
 
     function renderPlansAndQrHtml(access, plans) {
@@ -1754,11 +1797,9 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     renderCategoryList();
     updateActiveButtons();
 
-    /* ---------------- HERO SPOTLIGHT, GRID FEED & PLAYER ---------------- */
+    /* ---------------- GRID FEED & FAST CINEMA PLAYER ---------------- */
 
     function showSkeletons(count = 12) {
-      heroSpotlight.classList.remove("show");
-      heroSpotlight.innerHTML = "";
       grid.innerHTML = "";
       for (let i = 0; i < count; i++) {
         const sk = document.createElement("div");
@@ -1772,67 +1813,6 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       if (!sec || sec <= 0) return "";
       const m = Math.floor(sec / 60), s = sec % 60;
       return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
-    }
-
-    function renderHeroSpotlight(item) {
-      heroSpotlight.innerHTML = "";
-      if (!item || activeNav !== "home" || activeCatId || showingSavedOnly || searchInput.value.trim()) {
-        heroSpotlight.classList.remove("show");
-        return;
-      }
-
-      const card = document.createElement("div");
-      card.className = "hero-card";
-      card.addEventListener("click", () => openItem(item));
-
-      if (item.thumbPath) {
-        const bg = document.createElement("img");
-        bg.className = "hero-bg";
-        bg.src = item.thumbPath;
-        bg.alt = item.title;
-        bg.draggable = false;
-        card.appendChild(bg);
-      }
-
-      const scrim = document.createElement("div"); scrim.className = "hero-scrim";
-      const content = document.createElement("div"); content.className = "hero-content";
-
-      const badges = document.createElement("div"); badges.className = "hero-badges";
-      const b1 = document.createElement("span"); b1.className = "hero-badge"; b1.textContent = "🔥 FEATURED • HD";
-      badges.appendChild(b1);
-      const dur = formatDuration(item.duration);
-      if (dur) {
-        const b2 = document.createElement("span"); b2.className = "hero-dur"; b2.textContent = "⏱ " + dur;
-        badges.appendChild(b2);
-      }
-
-      const title = document.createElement("div"); title.className = "hero-title"; title.textContent = item.title;
-      const acts = document.createElement("div"); acts.className = "hero-actions";
-
-      const playBtn = document.createElement("button");
-      playBtn.className = "btn active hero-play-btn";
-      playBtn.textContent = "▶ Watch Now";
-      playBtn.addEventListener("click", (e) => { e.stopPropagation(); openItem(item); });
-
-      const saveBtn = document.createElement("button");
-      saveBtn.className = "btn";
-      saveBtn.textContent = isItemSaved(item) ? "🔖 Saved" : "🔖 Save";
-      saveBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const nowSaved = toggleSaveItem(item);
-        saveBtn.textContent = nowSaved ? "🔖 Saved" : "🔖 Save";
-      });
-
-      const shareBtn = document.createElement("button");
-      shareBtn.className = "btn";
-      shareBtn.textContent = "🔗 Share";
-      shareBtn.addEventListener("click", (e) => { e.stopPropagation(); sharePost(item); });
-
-      acts.appendChild(playBtn); acts.appendChild(saveBtn); acts.appendChild(shareBtn);
-      content.appendChild(badges); content.appendChild(title); content.appendChild(acts);
-      card.appendChild(scrim); card.appendChild(content);
-      heroSpotlight.appendChild(card);
-      heroSpotlight.classList.add("show");
     }
 
     function renderUpNextInPlayer(currentItem) {
@@ -1869,7 +1849,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     async function handleModalVideoFatalError() {
       const item = currentPlayingItem;
-      if (!item) return;
+      if (!item || !item.playPath) return;
       bufferingOverlay.classList.add("show");
       const refreshed = await refreshItemStream(item);
       if (refreshed && currentPlayingItem === item) {
@@ -1939,7 +1919,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     videoPlayer.addEventListener("loadeddata", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
     videoPlayer.addEventListener("playing", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
     videoPlayer.addEventListener("error", () => {
-      if (!videoPlayer.getAttribute("src") && !videoPlayer._hls) return;
+      if (!currentPlayingItem || (!videoPlayer.getAttribute("src") && !videoPlayer._hls)) return;
       handleModalVideoFatalError();
     });
 
@@ -2004,8 +1984,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         playerPoster.src = item.thumbPath || "";
         playerPoster.classList.remove("hidden");
         cleanupVideoElement(videoPlayer);
+        videoPlayer.pause();
         videoPlayer.removeAttribute("src");
-        videoPlayer.load();
         bufferingOverlay.classList.add("show");
         modal.classList.add("open");
         document.body.style.overflow = "hidden";
@@ -2030,7 +2010,6 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       cleanupVideoElement(videoPlayer);
       videoPlayer.pause();
       videoPlayer.removeAttribute("src");
-      videoPlayer.load();
       currentPlayingItem = null;
       if (!catDrawer.classList.contains("open") && activeNav !== "shorts") document.body.style.overflow = "";
       try { if (window.location.pathname.startsWith("/v/")) history.replaceState(null, "", "/"); } catch {}
@@ -2038,7 +2017,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     shareModalBtn.addEventListener("click", () => { if (currentPlayingItem) sharePost(currentPlayingItem); });
 
-    function createCard(item) {
+    function createCard(item, idx = 99) {
       const card = document.createElement("article");
       card.className = "card";
       const thumbWrap = document.createElement("div");
@@ -2047,11 +2026,16 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
       if (item.thumbPath) {
         const img = document.createElement("img");
-        img.loading = "lazy"; img.decoding = "async"; img.draggable = false; img.alt = item.title; img.src = item.thumbPath;
+        img.loading = idx < 4 ? "eager" : "lazy";
+        if (idx < 4) img.fetchPriority = "high";
+        img.decoding = "async";
+        img.draggable = false;
+        img.alt = item.title;
+        img.src = item.thumbPath;
         thumbWrap.appendChild(img);
       }
       const scrim = document.createElement("div"); scrim.className = "thumb-scrim"; thumbWrap.appendChild(scrim);
-      const hd = document.createElement("span"); hd.className = "hd-badge"; hd.textContent = item.isHls ? "HD • HLS" : "HD"; thumbWrap.appendChild(hd);
+      const hd = document.createElement("span"); hd.className = "hd-badge"; hd.textContent = item.isHls ? "HD" : "HD"; thumbWrap.appendChild(hd);
       const playCircle = document.createElement("div"); playCircle.className = "play-circle"; playCircle.textContent = "▶"; thumbWrap.appendChild(playCircle);
 
       const durText = formatDuration(item.duration);
@@ -2070,17 +2054,18 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       const acts = document.createElement("div"); acts.className = "card-actions";
       const saveBtn = document.createElement("button");
       saveBtn.className = "share-mini" + (isItemSaved(item) ? " saved" : "");
-      saveBtn.textContent = isItemSaved(item) ? "🔖" : "🔖 Save";
+      saveBtn.title = "Save";
+      saveBtn.textContent = "🔖";
       saveBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         const saved = toggleSaveItem(item);
         saveBtn.classList.toggle("saved", saved);
-        saveBtn.textContent = saved ? "🔖" : "🔖 Save";
       });
 
       const shareBtn = document.createElement("button");
       shareBtn.className = "share-mini";
-      shareBtn.textContent = "🔗 Share";
+      shareBtn.title = "Share";
+      shareBtn.textContent = "🔗";
       shareBtn.addEventListener("click", (e) => { e.stopPropagation(); sharePost(item); });
 
       acts.appendChild(saveBtn); acts.appendChild(shareBtn);
@@ -2092,18 +2077,16 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     function renderSavedFeed() {
       const saved = getSavedList();
-      heroSpotlight.classList.remove("show");
-      heroSpotlight.innerHTML = "";
       recentStripWrap.classList.remove("show");
       grid.innerHTML = "";
       moreBtn.style.display = "none";
       pageTitle.textContent = "🔖 Saved Favorites";
       statusText.textContent = saved.length + " saved";
       if (!saved.length) {
-        grid.innerHTML = '<div class="plan-desc" style="grid-column:1/-1;text-align:center;padding:30px 12px;">No saved videos yet. Tap 🔖 Save on any video!</div>';
+        grid.innerHTML = '<div class="plan-desc" style="grid-column:1/-1;text-align:center;padding:30px 12px;">No saved videos yet. Tap 🔖 on any video!</div>';
         return;
       }
-      saved.forEach((it) => grid.appendChild(createCard(it)));
+      saved.forEach((it, idx) => grid.appendChild(createCard(it, idx)));
     }
 
     function renderItems(items, categoryName, append) {
@@ -2111,18 +2094,10 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       moreBtn.style.display = "inline-block";
       if (!append) grid.innerHTML = "";
 
-      let gridItems = items;
-      if (!append && activeNav === "home" && !activeCatId && !searchInput.value.trim() && items.length > 1) {
-        renderHeroSpotlight(items[0]);
-        gridItems = items.slice(1);
-      } else if (!append) {
-        heroSpotlight.classList.remove("show");
-        heroSpotlight.innerHTML = "";
-      }
-
+      const baseIdx = loadedItems.length;
       items.forEach((it) => loadedItems.push(it));
       const frag = document.createDocumentFragment();
-      gridItems.forEach((it) => frag.appendChild(createCard(it)));
+      items.forEach((it, idx) => frag.appendChild(createCard(it, baseIdx + idx)));
       grid.appendChild(frag);
       renderRecentStrip();
 
@@ -2145,10 +2120,10 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         if (!res.ok) throw new Error("retry");
         const data = await res.json();
         const items = data.items || [];
-        if (!items.length && retryAttempt < 2) { setTimeout(() => loadContent(append, retryAttempt + 1), 400); return; }
+        if (!items.length && retryAttempt < 2) { setTimeout(() => loadContent(append, retryAttempt + 1), 350); return; }
         renderItems(items, data.category, append);
       } catch {
-        if (retryAttempt < 2) setTimeout(() => loadContent(append, retryAttempt + 1), 500);
+        if (retryAttempt < 2) setTimeout(() => loadContent(append, retryAttempt + 1), 450);
         else if (!append) { grid.innerHTML = ""; statusText.textContent = "Updating feed..."; }
       }
     }
@@ -2173,7 +2148,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       showingSavedOnly = false;
       searchClearBtn.classList.toggle("show", Boolean(searchInput.value.trim()));
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => loadContent(false), 320);
+      searchTimer = setTimeout(() => loadContent(false), 300);
     });
 
     searchClearBtn.addEventListener("click", () => {
@@ -2186,12 +2161,18 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     modal.addEventListener("click", (e) => { if (e.target === modal) closePlayer(); });
 
     function startExistingApp() {
+      if (appBooted) return;
+      appBooted = true;
+
+      hydrateCachedMeState();
       const meReadyPromise = fetchMeState();
+
       if (INITIAL_DATA && INITIAL_DATA.items && INITIAL_DATA.items.length) {
         renderItems(INITIAL_DATA.items, INITIAL_DATA.category, false);
       } else {
         loadContent(false);
       }
+
       if (SHARED_VIDEO) {
         meReadyPromise.finally(() => openItem(SHARED_VIDEO));
       } else {
