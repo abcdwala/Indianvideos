@@ -395,7 +395,7 @@ async function handleChannelCheck(request, env) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: "@indianbackupbot", user_id: user.id }),
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(7000),
       }
     );
 
@@ -456,7 +456,7 @@ async function handleApiWatch(request, env) {
   const forceRefresh = Boolean(body?.forceRefresh);
   const payload = await verifyPayload(watchKey, env.APP_SECRET);
   if (!payload || payload.t !== "w") {
-    return jsonResponse({ allowed: false, error: "Invalid watch token" }, 403);
+    return jsonResponse({ allowed: false, error: "Watch token expired, refresh page" }, 403);
   }
 
   const reqUser = await resolveRequestUser(request, env);
@@ -502,7 +502,7 @@ async function handleApiWatch(request, env) {
   }
 
   if (!mp4) {
-    return jsonResponse({ allowed: false, error: "Stream unavailable", access }, 200);
+    return jsonResponse({ allowed: false, error: "Video source offline, try another video", access }, 200);
   }
 
   // Step 2: Check / Deduct free quota or share reward credits
@@ -1167,7 +1167,7 @@ function extractVideoUrlFromHtml(html, baseUrl = "") {
 
 async function resolveFreshVideoFromLoc(loc, db, meta = {}) {
   try {
-    const html = await fetchTextLimited(loc, 240000, 6500);
+    const html = await fetchTextLimited(loc, 320000, 9000);
     const mp4 = extractVideoUrlFromHtml(html, loc);
     if (!mp4) return null;
 
@@ -1376,6 +1376,11 @@ function buildRefererCandidates(targetUrl, locUrl = "") {
   try {
     add(new URL(targetUrl).origin + "/");
   } catch {}
+  try {
+    add(new URL(SITEMAP_INDEX_URL).origin + "/");
+  } catch {}
+  add("https://www.viralkand.watch/");
+  add("https://viralkand.com/");
   add("");
   return list;
 }
@@ -1391,7 +1396,7 @@ async function fetchImageWithFallback(targetUrl) {
       if (ref) headers["Referer"] = ref;
       const upstream = await fetch(targetUrl, {
         headers,
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(5500),
       });
       if (upstream.ok) return upstream;
       try {
@@ -2111,7 +2116,7 @@ async function syncLatestVideoSitemaps(env, force = false) {
 async function fetchIndexMap() {
   const map = new Map();
   try {
-    const xml = await fetchTextLimited(SITEMAP_INDEX_URL, 150000, 6000);
+    const xml = await fetchTextLimited(SITEMAP_INDEX_URL, 150000, 8000);
     let pos = 0;
     while (true) {
       const start = xml.indexOf("<sitemap>", pos);
@@ -2142,7 +2147,7 @@ async function getCachedVideoSitemapFast(url, ttlMs) {
 }
 
 async function fetchAndParseVideoSitemap(url, maxBytes = 380000) {
-  const xml = await fetchTextLimited(url, maxBytes, 10000);
+  const xml = await fetchTextLimited(url, maxBytes, 12000);
   const items = [];
   let pos = 0;
 
@@ -2175,7 +2180,7 @@ async function fetchAndParseVideoSitemap(url, maxBytes = 380000) {
   return items;
 }
 
-async function fetchTextLimited(url, maxBytes = 380000, timeoutMs = 10000) {
+async function fetchTextLimited(url, maxBytes = 380000, timeoutMs = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
