@@ -325,9 +325,11 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     let showingSavedOnly = false;
     let searchTimer = null;
     let loadedItems = [];
+    let loadedKeys = new Set();
     let currentPlayingItem = null;
     let toastTimer = null;
     let isPseudoFullscreen = false;
+    let loadingMore = false;
 
     let meState = { access: null, plans: [] };
     let adminData = { settings: {}, plans: [], premiumUsers: [], botStats: { total: 0, active: 0 }, istDate: "" };
@@ -460,7 +462,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     /* ---------------- SAVED & RECENTLY WATCHED (LOCALSTORAGE) ---------------- */
 
     function itemIdentity(item) {
-      return (item && (item.startParam || item.sharePath || item.title)) || "";
+      return (item && (item.id || item.startParam || item.sharePath || item.title)) || "";
     }
 
     function getSavedList() {
@@ -471,23 +473,23 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     }
 
     function isItemSaved(item) {
-      const id = itemIdentity(item);
+      const id = String(itemIdentity(item));
       if (!id) return false;
-      return getSavedList().some((x) => itemIdentity(x) === id);
+      return getSavedList().some((x) => String(itemIdentity(x)) === id);
     }
 
     function toggleSaveItem(item) {
       if (!item) return false;
       const list = getSavedList();
-      const id = itemIdentity(item);
-      const idx = list.findIndex((x) => itemIdentity(x) === id);
+      const id = String(itemIdentity(item));
+      const idx = list.findIndex((x) => String(itemIdentity(x)) === id);
       let savedNow = false;
       if (idx >= 0) {
         list.splice(idx, 1);
         showToast("Removed from Saved");
       } else {
         list.unshift({
-          title: item.title, desc: item.desc || "", duration: item.duration || 0,
+          id: item.id || null, title: item.title, desc: item.desc || "", duration: item.duration || 0,
           date: item.date || "", thumbPath: item.thumbPath || "",
           watchKey: item.watchKey || "", sharePath: item.sharePath || "", startParam: item.startParam || "",
         });
@@ -518,9 +520,10 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     function pushRecentItem(item) {
       if (!item || !item.title) return;
-      const list = getRecentList().filter((x) => itemIdentity(x) !== itemIdentity(item));
+      const id = String(itemIdentity(item));
+      const list = getRecentList().filter((x) => String(itemIdentity(x)) !== id);
       list.unshift({
-        title: item.title, desc: item.desc || "", duration: item.duration || 0,
+        id: item.id || null, title: item.title, desc: item.desc || "", duration: item.duration || 0,
         date: item.date || "", thumbPath: item.thumbPath || "",
         watchKey: item.watchKey || "", sharePath: item.sharePath || "", startParam: item.startParam || "",
       });
@@ -857,7 +860,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         }
         if (data.plans) meState.plans = data.plans;
         if (!data.allowed || !data.playPath) {
-          showToast(data.error || "Video unavailable");
+          showToast(data.error || ("Video error (" + res.status + ")"));
           return { allowed: false };
         }
         if (data.usedShareCredit) {
@@ -1587,9 +1590,14 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       if (shortsLoading) return;
       shortsLoading = true;
       try {
-        const res = await fetch("/api/videos?tab=random&limit=12&_t=" + Date.now(), { headers: tgHeaders() });
+        const ex = shortsItems.map((x) => x.id).filter((id) => id > 0).slice(-140).join(",");
+        const res = await fetch("/api/videos?tab=random&limit=12&exclude=" + encodeURIComponent(ex) + "&_t=" + Date.now(), { headers: tgHeaders() });
         const data = await res.json();
+        const existingKeys = new Set(shortsItems.map((x) => String(itemIdentity(x))));
         (data.items || []).forEach((item) => {
+          const k = String(itemIdentity(item));
+          if (k && existingKeys.has(k)) return;
+          if (k) existingKeys.add(k);
           const idx = shortsItems.length;
           shortsItems.push(item);
           const slide = createShortSlide(item, idx);
@@ -1818,7 +1826,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     function renderUpNextInPlayer(currentItem) {
       playerUpNext.innerHTML = "";
-      const pool = loadedItems.filter((x) => itemIdentity(x) !== itemIdentity(currentItem)).slice(0, 8);
+      const curKey = String(itemIdentity(currentItem));
+      const pool = loadedItems.filter((x) => String(itemIdentity(x)) !== curKey).slice(0, 8);
       if (!pool.length) return;
       const hd = document.createElement("div");
       hd.className = "upnext-heading";
@@ -1908,7 +1917,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     if (nextVideoBtn) {
       nextVideoBtn.addEventListener("click", () => {
         if (!loadedItems.length) return;
-        const idx = loadedItems.findIndex((x) => itemIdentity(x) === itemIdentity(currentPlayingItem));
+        const curKey = String(itemIdentity(currentPlayingItem));
+        const idx = loadedItems.findIndex((x) => String(itemIdentity(x)) === curKey);
         const nextIdx = idx >= 0 ? (idx + 1) % loadedItems.length : 0;
         const nextItem = loadedItems[nextIdx];
         if (nextItem) openItem(nextItem);
@@ -2092,40 +2102,88 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     function renderItems(items, categoryName, append) {
       showingSavedOnly = false;
-      moreBtn.style.display = "inline-block";
-      if (!append) grid.innerHTML = "";
+      if (!append) {
+        grid.innerHTML = "";
+        loadedItems = [];
+        loadedKeys = new Set();
+      }
 
       const baseIdx = loadedItems.length;
-      items.forEach((it) => loadedItems.push(it));
       const frag = document.createDocumentFragment();
-      items.forEach((it, idx) => frag.appendChild(createCard(it, baseIdx + idx)));
+      let addedCount = 0;
+
+      items.forEach((it, idx) => {
+        const key = String(itemIdentity(it));
+        if (key && loadedKeys.has(key)) return;
+        if (key) loadedKeys.add(key);
+        loadedItems.push(it);
+        frag.appendChild(createCard(it, baseIdx + idx));
+        addedCount++;
+      });
+
       grid.appendChild(frag);
       renderRecentStrip();
+
+      moreBtn.style.display = items.length === 0 ? "none" : "inline-block";
+      moreBtn.textContent = "Load More Videos";
+      moreBtn.disabled = false;
 
       const heading = activeNav === "trending" ? "Trending • Latest Videos" : categoryName || (TOP_TABS.find((t) => t.id === activeTab)?.name || "Trending") + " Videos";
       pageTitle.textContent = heading;
       statusText.textContent = loadedItems.length + " videos";
+      return addedCount;
     }
 
     async function loadContent(append = false, retryAttempt = 0) {
       if (showingSavedOnly) { renderSavedFeed(); return; }
+      if (append && loadingMore) return;
+
       if (!append && retryAttempt === 0) {
         loadedItems = [];
+        loadedKeys = new Set();
         showSkeletons(12);
         statusText.textContent = "Loading...";
       }
+      if (append) {
+        loadingMore = true;
+        moreBtn.disabled = true;
+        moreBtn.textContent = "Loading...";
+      }
+
       const q = encodeURIComponent(searchInput.value.trim());
-      const apiUrl = "/api/videos?tab=" + encodeURIComponent(activeTab) + "&cat=" + encodeURIComponent(activeCatId) + "&q=" + q + "&limit=24&_t=" + Date.now();
+      const offsetVal = append ? loadedItems.length : 0;
+      const excludeVal = append
+        ? loadedItems.map((x) => x.id).filter((id) => id > 0).slice(-140).join(",")
+        : "";
+      const apiUrl =
+        "/api/videos?tab=" + encodeURIComponent(activeTab) +
+        "&cat=" + encodeURIComponent(activeCatId) +
+        "&q=" + q +
+        "&limit=24&offset=" + offsetVal +
+        (excludeVal ? "&exclude=" + encodeURIComponent(excludeVal) : "") +
+        "&_t=" + Date.now();
+
       try {
         const res = await fetch(apiUrl, { headers: tgHeaders() });
         if (!res.ok) throw new Error("retry");
         const data = await res.json();
         const items = data.items || [];
-        if (!items.length && retryAttempt < 2) { setTimeout(() => loadContent(append, retryAttempt + 1), 350); return; }
+        if (!items.length && !append && retryAttempt < 2) {
+          setTimeout(() => loadContent(false, retryAttempt + 1), 350);
+          return;
+        }
         renderItems(items, data.category, append);
       } catch {
-        if (retryAttempt < 2) setTimeout(() => loadContent(append, retryAttempt + 1), 450);
-        else if (!append) { grid.innerHTML = ""; statusText.textContent = "Updating feed..."; }
+        if (retryAttempt < 2) {
+          setTimeout(() => loadContent(append, retryAttempt + 1), 450);
+        } else if (!append) {
+          grid.innerHTML = "";
+          statusText.textContent = "Updating feed...";
+        }
+      } finally {
+        loadingMore = false;
+        moreBtn.disabled = false;
+        moreBtn.textContent = "Load More Videos";
       }
     }
 
