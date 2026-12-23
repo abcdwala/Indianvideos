@@ -3,6 +3,9 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     const TG_BOT_URL = "http://t.me/Indianvdosbot";
     const TG_MINIAPP_DIRECT = "http://t.me/Indianvdosbot/viral";
     const DEFAULT_ADSGRAM_BLOCK = "int-64351";
+    const SAVED_KEY = "vk_saved_videos_v1";
+    const RECENT_KEY = "vk_recent_videos_v1";
+    const BC_DISMISS_KEY = "vk_bc_dismissed_v1";
 
     const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tgApp) {
@@ -20,38 +23,26 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       if (AdController && currentAdsgramBlockId === bid) return AdController;
       currentAdsgramBlockId = bid;
       if (window.Adsgram && typeof window.Adsgram.init === "function") {
-        try {
-          AdController = window.Adsgram.init({ blockId: bid });
-        } catch {
-          AdController = null;
-        }
+        try { AdController = window.Adsgram.init({ blockId: bid }); } catch { AdController = null; }
       }
       return AdController;
     }
-
     initAdsgram(DEFAULT_ADSGRAM_BLOCK);
 
     function showAdsgramAd() {
       const bid = (meState.access && meState.access.adsgramBlockId) || DEFAULT_ADSGRAM_BLOCK;
       const ctrl = initAdsgram(bid);
       if (!ctrl) return Promise.resolve({ skipped: true });
-      return ctrl
-        .show()
-        .then((result) => ({ ok: true, result }))
-        .catch((err) => ({ ok: false, err }));
+      return ctrl.show().then((result) => ({ ok: true, result })).catch((err) => ({ ok: false, err }));
     }
 
     async function showAdsgramSequence(count = 1) {
       const total = Math.max(1, Math.min(10, Number(count) || 1));
       for (let i = 0; i < total; i++) {
-        if (total > 1) {
-          showToast("📺 Ad " + (i + 1) + " / " + total);
-        }
+        if (total > 1) showToast("📺 Ad " + (i + 1) + " / " + total);
         const res = await showAdsgramAd();
         if (res && res.skipped) break;
-        if (i < total - 1) {
-          await new Promise((r) => setTimeout(r, 250));
-        }
+        if (i < total - 1) await new Promise((r) => setTimeout(r, 250));
       }
     }
 
@@ -63,9 +54,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           localStorage.setItem("vk_guest_id", gid);
         }
         return gid;
-      } catch {
-        return "";
-      }
+      } catch { return ""; }
     }
 
     function getTelegramUser() {
@@ -76,26 +65,19 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           return u;
         }
       } catch {}
-
       try {
         const p = new URLSearchParams(window.location.search);
         const qId = p.get("tg_id") || p.get("user_id");
         if (qId && /^\\d+$/.test(qId)) {
-          const u = {
-            id: Number(qId),
-            first_name: p.get("first_name") || "Telegram User",
-            username: p.get("username") || "",
-          };
+          const u = { id: Number(qId), first_name: p.get("first_name") || "Telegram User", username: p.get("username") || "" };
           localStorage.setItem("vk_tg_user", JSON.stringify(u));
           return u;
         }
       } catch {}
-
       try {
         const saved = localStorage.getItem("vk_tg_user");
         if (saved) return JSON.parse(saved);
       } catch {}
-
       return null;
     }
 
@@ -107,161 +89,121 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       return h;
     }
 
-// ===== 18+ AGE CONFIRMATION + TELEGRAM CHANNEL GATE =====
-
-const AGE_STORAGE_KEY = "indianvideos_18plus_accepted";
-const REQUIRED_CHANNEL = "https://t.me/indianbackupbot";
-
-let ageConfirmed = localStorage.getItem(AGE_STORAGE_KEY) === "yes";
-
-const accessGate = document.createElement("div");
-accessGate.id = "indianvideosAccessGate";
-accessGate.style.cssText = "position:fixed;inset:0;z-index:999999;background:#090b10;display:none;align-items:center;justify-content:center;padding:24px;color:#fff;font-family:Arial,sans-serif;text-align:center;";
-
-accessGate.innerHTML =
-  '<div style="width:100%;max-width:380px;background:#151823;border:1px solid #292d3c;border-radius:20px;padding:28px 22px;box-sizing:border-box;">' +
-  '<div style="font-size:42px;margin-bottom:14px;">🔞</div>' +
-  '<h2 id="accessGateTitle" style="font-size:23px;margin:0 0 12px;">Age Confirmation</h2>' +
-  '<p id="accessGateMessage" style="font-size:14px;line-height:1.6;color:#b9bdca;margin:0 0 22px;"></p>' +
-  '<button id="accessGatePrimary" style="width:100%;padding:14px;border:0;border-radius:12px;background:#7c3aed;color:white;font-size:15px;font-weight:bold;margin-bottom:10px;">I am 18 or older</button>' +
-  '<button id="accessGateSecondary" style="width:100%;padding:14px;border:1px solid #444;border-radius:12px;background:#252938;color:white;font-size:14px;display:none;">Verify Membership</button>' +
-  '<div id="accessGateStatus" style="font-size:12px;color:#ffb4b4;margin-top:14px;line-height:1.5;"></div>' +
-  '</div>';
-
-document.body.appendChild(accessGate);
-
-const gateTitle = document.getElementById("accessGateTitle");
-const gateMessage = document.getElementById("accessGateMessage");
-const gatePrimary = document.getElementById("accessGatePrimary");
-const gateSecondary = document.getElementById("accessGateSecondary");
-const gateStatus = document.getElementById("accessGateStatus");
-
-function showAccessGate(title, message, primaryText, secondaryText, status) {
-  accessGate.style.display = "flex";
-  gateTitle.textContent = title;
-  gateMessage.textContent = message;
-  gatePrimary.textContent = primaryText || "";
-  gateSecondary.textContent = secondaryText || "";
-  gateSecondary.style.display = secondaryText ? "block" : "none";
-  gateStatus.textContent = status || "";
-}
-
-async function verifyChannelMembership() {
-  gatePrimary.disabled = true;
-  gateSecondary.disabled = true;
-  gateStatus.textContent = "Checking membership...";
-
-  try {
-    if (!tgApp || !tgApp.initData) {
-      throw new Error("Please open this Mini App inside Telegram.");
+    function openExternalSafe(urlStr) {
+      if (!/^https?:\\/\\/|^tg:\\/\\//i.test(urlStr || "")) return;
+      if (tgApp && /^https:\\/\\/t\\.me\\//i.test(urlStr) && typeof tgApp.openTelegramLink === "function") {
+        tgApp.openTelegramLink(urlStr);
+      } else if (tgApp && typeof tgApp.openLink === "function") {
+        tgApp.openLink(urlStr);
+      } else {
+        window.open(urlStr, "_blank", "noopener,noreferrer");
+      }
     }
 
-    const response = await fetch("/api/channel-check", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Tg-Init-Data": tgApp.initData
-      },
-      body: JSON.stringify({})
+    // ===== 18+ AGE CONFIRMATION + TELEGRAM CHANNEL GATE =====
+    const AGE_STORAGE_KEY = "indianvideos_18plus_accepted";
+    const REQUIRED_CHANNEL = "https://t.me/indianbackupbot";
+    let ageConfirmed = localStorage.getItem(AGE_STORAGE_KEY) === "yes";
+
+    const accessGate = document.createElement("div");
+    accessGate.id = "indianvideosAccessGate";
+    accessGate.style.cssText = "position:fixed;inset:0;z-index:999999;background:rgba(7,9,14,0.98);backdrop-filter:blur(12px);display:none;align-items:center;justify-content:center;padding:24px;color:#fff;font-family:system-ui,sans-serif;text-align:center;";
+    accessGate.innerHTML =
+      '<div style="width:100%;max-width:380px;background:#131724;border:1px solid rgba(255,255,255,0.12);border-radius:22px;padding:28px 22px;box-shadow:0 24px 70px rgba(0,0,0,0.75);box-sizing:border-box;">' +
+      '<div style="font-size:44px;margin-bottom:14px;">🔞</div>' +
+      '<h2 id="accessGateTitle" style="font-size:22px;font-weight:800;margin:0 0 10px;">Age Confirmation</h2>' +
+      '<p id="accessGateMessage" style="font-size:14px;line-height:1.6;color:#94a3b8;margin:0 0 22px;"></p>' +
+      '<button id="accessGatePrimary" style="width:100%;padding:14px;border:0;border-radius:13px;background:linear-gradient(135deg,#ff2e55,#ff6b2b);color:white;font-size:15px;font-weight:800;margin-bottom:10px;cursor:pointer;">I am 18 or older</button>' +
+      '<button id="accessGateSecondary" style="width:100%;padding:13px;border:1px solid rgba(255,255,255,0.16);border-radius:13px;background:#1d2334;color:white;font-size:14px;font-weight:700;display:none;cursor:pointer;">Verify Membership</button>' +
+      '<div id="accessGateStatus" style="font-size:12px;color:#fca5a5;margin-top:14px;line-height:1.5;"></div>' +
+      '</div>';
+    document.body.appendChild(accessGate);
+
+    const gateTitle = document.getElementById("accessGateTitle");
+    const gateMessage = document.getElementById("accessGateMessage");
+    const gatePrimary = document.getElementById("accessGatePrimary");
+    const gateSecondary = document.getElementById("accessGateSecondary");
+    const gateStatus = document.getElementById("accessGateStatus");
+
+    function showAccessGate(title, message, primaryText, secondaryText, status) {
+      accessGate.style.display = "flex";
+      gateTitle.textContent = title;
+      gateMessage.textContent = message;
+      gatePrimary.textContent = primaryText || "";
+      gateSecondary.textContent = secondaryText || "";
+      gateSecondary.style.display = secondaryText ? "block" : "none";
+      gateStatus.textContent = status || "";
+    }
+
+    async function verifyChannelMembership() {
+      gatePrimary.disabled = true;
+      gateSecondary.disabled = true;
+      gateStatus.textContent = "Checking membership...";
+      try {
+        if (!tgApp || !tgApp.initData) throw new Error("Please open this Mini App inside Telegram.");
+        const response = await fetch("/api/channel-check", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Tg-Init-Data": tgApp.initData },
+          body: JSON.stringify({})
+        });
+        const data = await response.json();
+        if (response.ok && data.ok && data.member === true) {
+          accessGate.style.display = "none";
+          startExistingApp();
+          return;
+        }
+        throw new Error(data.error || "Please join the channel first.");
+      } catch (error) {
+        showAccessGate("Join Our Telegram Channel", "Join our official channel and then verify your membership.", "Join Channel", "Verify Membership", error.message || "Verification failed.");
+      } finally {
+        gatePrimary.disabled = false;
+        gateSecondary.disabled = false;
+      }
+    }
+
+    gatePrimary.addEventListener("click", () => {
+      if (!ageConfirmed) {
+        ageConfirmed = true;
+        localStorage.setItem(AGE_STORAGE_KEY, "yes");
+        showAccessGate("Join Our Telegram Channel", "Please join our official channel to continue.", "Join Channel", "Verify Membership", "");
+        return;
+      }
+      openExternalSafe(REQUIRED_CHANNEL);
     });
+    gateSecondary.addEventListener("click", verifyChannelMembership);
 
-    const data = await response.json();
-
-    if (response.ok && data.ok && data.member === true) {
-      accessGate.style.display = "none";
-      startExistingApp();
-      return;
+    function startAccessGate() {
+      if (!ageConfirmed) {
+        showAccessGate("Age Confirmation", "This platform is intended only for adults aged 18 or above. Are you 18 years or older?", "I am 18 or older", "", "");
+        return;
+      }
+      verifyChannelMembership();
     }
-
-    throw new Error(data.error || "Please join the channel first.");
-  } catch (error) {
-    showAccessGate(
-      "Join Our Telegram Channel",
-      "Join our official channel and then verify your membership.",
-      "Join Channel",
-      "Verify Membership",
-      error.message || "Verification failed. Please try again."
-    );
-  } finally {
-    gatePrimary.disabled = false;
-    gateSecondary.disabled = false;
-  }
-}
-
-gatePrimary.addEventListener("click", () => {
-  if (!ageConfirmed) {
-    ageConfirmed = true;
-    localStorage.setItem(AGE_STORAGE_KEY, "yes");
-    showAccessGate(
-      "Join Our Telegram Channel",
-      "Please join our official channel to continue.",
-      "Join Channel",
-      "Verify Membership",
-      ""
-    );
-    return;
-  }
-
-  if (tgApp && typeof tgApp.openTelegramLink === "function") {
-    tgApp.openTelegramLink(REQUIRED_CHANNEL);
-  } else {
-    window.open(REQUIRED_CHANNEL, "_blank");
-  }
-});
-
-gateSecondary.addEventListener("click", verifyChannelMembership);
-
-function startAccessGate() {
-  if (!ageConfirmed) {
-    showAccessGate(
-      "Age Confirmation",
-      "This platform is intended only for adults aged 18 or above. Are you 18 years or older?",
-      "I am 18 or older",
-      "",
-      ""
-    );
-    return;
-  }
-
-  verifyChannelMembership();
-}
-
-// ===== END ACCESS GATE =====
 
     function formatIstTime(ms) {
       if (!ms) return "";
       try {
         return new Date(ms).toLocaleString("en-IN", {
-          timeZone: "Asia/Kolkata",
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: true,
+          timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric",
+          hour: "2-digit", minute: "2-digit", hour12: true,
         }) + " IST";
       } catch {
         return new Date(ms + 19800000).toISOString().replace("T", " ").slice(0, 16) + " IST";
       }
     }
 
-    // Anti-F12 / Anti-Save / Anti-Inspect Keyboard Shortcuts
     document.addEventListener("contextmenu", (e) => e.preventDefault());
     document.addEventListener("dragstart", (e) => e.preventDefault());
     document.addEventListener("keydown", (e) => {
       const k = (e.key || "").toLowerCase();
-      if (
-        e.key === "F12" ||
-        e.keyCode === 123 ||
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "i" || k === "j" || k === "c")) ||
-        ((e.ctrlKey || e.metaKey) && (k === "u" || k === "s"))
-      ) {
+      if (e.key === "F12" || e.keyCode === 123 || ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "i" || k === "j" || k === "c")) || ((e.ctrlKey || e.metaKey) && (k === "u" || k === "s"))) {
         e.preventDefault();
         return false;
       }
       if (e.key === "Escape") {
-        if (adminModal.classList.contains("open")) closeAdminModal();
+        if (broadcastPopup.classList.contains("open")) closeBroadcastPopup();
+        else if (adminModal.classList.contains("open")) closeAdminModal();
         else if (premiumModal.classList.contains("open")) closePremiumModal();
         else if (catDrawer.classList.contains("open")) closeCatDrawer();
         else closePlayer();
@@ -277,7 +219,11 @@ function startAccessGate() {
     const feedSection = document.getElementById("feedSection");
     const shortsView = document.getElementById("shortsView");
     const meView = document.getElementById("meView");
-
+    const quickCatsStrip = document.getElementById("quickCatsStrip");
+    const heroSpotlight = document.getElementById("heroSpotlight");
+    const recentStripWrap = document.getElementById("recentStripWrap");
+    const recentStrip = document.getElementById("recentStrip");
+    const clearRecentBtn = document.getElementById("clearRecentBtn");
     const grid = document.getElementById("videoGrid");
     const pageTitle = document.getElementById("pageTitle");
     const statusText = document.getElementById("statusText");
@@ -291,14 +237,27 @@ function startAccessGate() {
     const menuBtn = document.getElementById("menuBtn");
     const menuBtnLabel = document.getElementById("menuBtnLabel");
     const adminTopBtn = document.getElementById("adminTopBtn");
+    const vipTopBtn = document.getElementById("vipTopBtn");
     const searchInput = document.getElementById("searchInput");
+    const searchClearBtn = document.getElementById("searchClearBtn");
     const moreBtn = document.getElementById("moreBtn");
     const homeBtn = document.getElementById("homeBtn");
+
+    const broadcastBanner = document.getElementById("broadcastBanner");
+    const bcBannerTitle = document.getElementById("bcBannerTitle");
+    const bcBannerMsg = document.getElementById("bcBannerMsg");
+    const bcBannerBtn = document.getElementById("bcBannerBtn");
+    const bcBannerClose = document.getElementById("bcBannerClose");
+    const broadcastPopup = document.getElementById("broadcastPopup");
+    const bcPopupTitle = document.getElementById("bcPopupTitle");
+    const bcPopupMsg = document.getElementById("bcPopupMsg");
+    const bcPopupBtn = document.getElementById("bcPopupBtn");
+    const bcPopupClose = document.getElementById("bcPopupClose");
+    const bcPopupOkBtn = document.getElementById("bcPopupOkBtn");
 
     const premiumModal = document.getElementById("premiumModal");
     const premiumModalBody = document.getElementById("premiumModalBody");
     const closePremiumModalBtn = document.getElementById("closePremiumModal");
-
     const adminModal = document.getElementById("adminModal");
     const adminModalBody = document.getElementById("adminModalBody");
     const closeAdminModalBtn = document.getElementById("closeAdminModal");
@@ -309,7 +268,9 @@ function startAccessGate() {
     const bufferingOverlay = document.getElementById("bufferingOverlay");
     const modalTitle = document.getElementById("modalTitle");
     const modalDesc = document.getElementById("modalDesc");
+    const playerUpNext = document.getElementById("playerUpNext");
     const playerAdSlot = document.getElementById("playerAdSlot");
+    const playerSaveBtn = document.getElementById("playerSaveBtn");
     const shareModalBtn = document.getElementById("shareModalBtn");
     const fsBtn = document.getElementById("fsBtn");
     const backModal = document.getElementById("backModal");
@@ -324,6 +285,7 @@ function startAccessGate() {
     let activeNav = "home";
     let activeTab = "random";
     let activeCatId = urlParams.get("cat") || "";
+    let showingSavedOnly = false;
     let searchTimer = null;
     let loadedItems = [];
     let currentPlayingItem = null;
@@ -331,15 +293,195 @@ function startAccessGate() {
     let isPseudoFullscreen = false;
 
     let meState = { access: null, plans: [] };
-    let adminData = { settings: {}, plans: [], premiumUsers: [], istDate: "" };
+    let adminData = { settings: {}, plans: [], premiumUsers: [], botStats: { total: 0, active: 0 }, istDate: "" };
     let activeAdminTab = "settings";
+    let botBcRunning = false;
+    let botBcStopRequested = false;
 
-    // Shorts state
     let shortsItems = [];
     let shortsLoading = false;
     let shortsMuted = false;
 
     catCountBadge.textContent = String(CATEGORIES.length);
+
+    /* ---------------- SAVED & RECENTLY WATCHED (LOCALSTORAGE) ---------------- */
+
+    function itemIdentity(item) {
+      return (item && (item.startParam || item.sharePath || item.title)) || "";
+    }
+
+    function getSavedList() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(SAVED_KEY) || "[]");
+        return Array.isArray(arr) ? arr : [];
+      } catch { return []; }
+    }
+
+    function isItemSaved(item) {
+      const id = itemIdentity(item);
+      if (!id) return false;
+      return getSavedList().some((x) => itemIdentity(x) === id);
+    }
+
+    function toggleSaveItem(item) {
+      if (!item) return false;
+      const list = getSavedList();
+      const id = itemIdentity(item);
+      const idx = list.findIndex((x) => itemIdentity(x) === id);
+      let savedNow = false;
+      if (idx >= 0) {
+        list.splice(idx, 1);
+        showToast("Removed from Saved");
+      } else {
+        list.unshift({
+          title: item.title, desc: item.desc || "", duration: item.duration || 0,
+          date: item.date || "", thumbPath: item.thumbPath || "",
+          watchKey: item.watchKey || "", sharePath: item.sharePath || "", startParam: item.startParam || "",
+        });
+        if (list.length > 60) list.length = 60;
+        savedNow = true;
+        showToast("🔖 Saved to Favorites!");
+      }
+      try { localStorage.setItem(SAVED_KEY, JSON.stringify(list)); } catch {}
+      renderQuickCategories();
+      if (showingSavedOnly) renderSavedFeed();
+      updatePlayerSaveBtn();
+      return savedNow;
+    }
+
+    function updatePlayerSaveBtn() {
+      if (!playerSaveBtn || !currentPlayingItem) return;
+      const saved = isItemSaved(currentPlayingItem);
+      playerSaveBtn.textContent = saved ? "🔖 Saved" : "🔖 Save";
+      playerSaveBtn.classList.toggle("active", saved);
+    }
+
+    function getRecentList() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+        return Array.isArray(arr) ? arr : [];
+      } catch { return []; }
+    }
+
+    function pushRecentItem(item) {
+      if (!item || !item.title) return;
+      const list = getRecentList().filter((x) => itemIdentity(x) !== itemIdentity(item));
+      list.unshift({
+        title: item.title, desc: item.desc || "", duration: item.duration || 0,
+        date: item.date || "", thumbPath: item.thumbPath || "",
+        watchKey: item.watchKey || "", sharePath: item.sharePath || "", startParam: item.startParam || "",
+      });
+      if (list.length > 12) list.length = 12;
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch {}
+      renderRecentStrip();
+    }
+
+    function renderRecentStrip() {
+      const list = getRecentList();
+      if (!list.length || activeNav !== "home" || showingSavedOnly || searchInput.value.trim()) {
+        recentStripWrap.classList.remove("show");
+        return;
+      }
+      recentStrip.innerHTML = "";
+      list.slice(0, 10).forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "recent-item";
+        card.addEventListener("click", () => openItem(item));
+        const tw = document.createElement("div");
+        tw.className = "recent-thumb";
+        if (item.thumbPath) {
+          const im = document.createElement("img");
+          im.src = item.thumbPath;
+          im.loading = "lazy";
+          im.alt = item.title;
+          tw.appendChild(im);
+        }
+        const tt = document.createElement("div");
+        tt.className = "recent-title";
+        tt.textContent = item.title;
+        card.appendChild(tw);
+        card.appendChild(tt);
+        recentStrip.appendChild(card);
+      });
+      recentStripWrap.classList.add("show");
+    }
+
+    clearRecentBtn.addEventListener("click", () => {
+      try { localStorage.removeItem(RECENT_KEY); } catch {}
+      renderRecentStrip();
+      showToast("Watch history cleared");
+    });
+
+    /* ---------------- WEBSITE BROADCAST BANNER / POPUP ---------------- */
+
+    function closeBroadcastPopup() {
+      broadcastPopup.classList.remove("open");
+      const bc = meState.access && meState.access.broadcast;
+      if (bc && bc.updatedAt) {
+        try { localStorage.setItem(BC_DISMISS_KEY, String(bc.updatedAt)); } catch {}
+      }
+    }
+
+    bcPopupClose.addEventListener("click", closeBroadcastPopup);
+    bcPopupOkBtn.addEventListener("click", closeBroadcastPopup);
+    broadcastPopup.addEventListener("click", (e) => {
+      if (e.target === broadcastPopup) closeBroadcastPopup();
+    });
+
+    bcBannerClose.addEventListener("click", () => {
+      broadcastBanner.classList.remove("show");
+      const bc = meState.access && meState.access.broadcast;
+      if (bc && bc.updatedAt) {
+        try { localStorage.setItem(BC_DISMISS_KEY, String(bc.updatedAt)); } catch {}
+      }
+    });
+
+    function renderWebsiteBroadcast() {
+      const bc = meState.access && meState.access.broadcast;
+      if (!bc || !bc.active || !bc.message) {
+        broadcastBanner.classList.remove("show");
+        broadcastPopup.classList.remove("open");
+        return;
+      }
+
+      let dismissedAt = "";
+      try { dismissedAt = localStorage.getItem(BC_DISMISS_KEY) || ""; } catch {}
+      if (dismissedAt && dismissedAt === String(bc.updatedAt)) {
+        broadcastBanner.classList.remove("show");
+        return;
+      }
+
+      const validLink = /^https?:\\/\\/|^tg:\\/\\//i.test(bc.btnUrl || "") ? bc.btnUrl : "";
+      if (bc.style === "popup") {
+        broadcastBanner.classList.remove("show");
+        bcPopupTitle.textContent = "📢 " + (bc.title || "Announcement");
+        bcPopupMsg.textContent = bc.message;
+        if (validLink && bc.btnText) {
+          bcPopupBtn.textContent = bc.btnText;
+          bcPopupBtn.href = validLink;
+          bcPopupBtn.style.display = "inline-flex";
+          bcPopupBtn.onclick = (e) => { e.preventDefault(); openExternalSafe(validLink); };
+        } else {
+          bcPopupBtn.style.display = "none";
+        }
+        broadcastPopup.classList.add("open");
+      } else {
+        broadcastPopup.classList.remove("open");
+        bcBannerTitle.textContent = bc.title || "Announcement";
+        bcBannerMsg.textContent = bc.message;
+        if (validLink && bc.btnText) {
+          bcBannerBtn.textContent = bc.btnText;
+          bcBannerBtn.href = validLink;
+          bcBannerBtn.classList.add("show");
+          bcBannerBtn.onclick = (e) => { e.preventDefault(); openExternalSafe(validLink); };
+        } else {
+          bcBannerBtn.classList.remove("show");
+        }
+        broadcastBanner.classList.add("show");
+      }
+    }
+
+    /* ---------------- DRAWER, TOAST, SHARE ---------------- */
 
     function openCatDrawer() {
       catDrawer.classList.add("open");
@@ -347,22 +489,19 @@ function startAccessGate() {
       menuBtn.setAttribute("aria-expanded", "true");
       document.body.style.overflow = "hidden";
     }
-
     function closeCatDrawer() {
       catDrawer.classList.remove("open");
       catBackdrop.classList.remove("open");
       menuBtn.setAttribute("aria-expanded", "false");
-      if (!modal.classList.contains("open") && activeNav !== "shorts") {
-        document.body.style.overflow = "";
-      }
+      if (!modal.classList.contains("open") && activeNav !== "shorts") document.body.style.overflow = "";
     }
-
     menuBtn.addEventListener("click", () => {
       if (catDrawer.classList.contains("open")) closeCatDrawer();
       else openCatDrawer();
     });
     catCloseBtn.addEventListener("click", closeCatDrawer);
     catBackdrop.addEventListener("click", closeCatDrawer);
+    vipTopBtn.addEventListener("click", () => openPremiumModal(meState.access || {}, meState.plans || []));
 
     function showToast(msg) {
       toast.textContent = msg;
@@ -372,9 +511,7 @@ function startAccessGate() {
     }
 
     function buildShareUrl(item) {
-      if (item && item.startParam) {
-        return TG_BOT_URL + "?startapp=" + encodeURIComponent(item.startParam);
-      }
+      if (item && item.startParam) return TG_BOT_URL + "?startapp=" + encodeURIComponent(item.startParam);
       return window.location.origin + ((item && item.sharePath) || "/");
     }
 
@@ -392,9 +529,7 @@ function startAccessGate() {
         tmp.remove();
         showToast("✓ Telegram Mini App link copied!");
       }
-      if (navigator.share) {
-        navigator.share({ title: item.title, url: fullUrl }).catch(() => {});
-      }
+      if (navigator.share) navigator.share({ title: item.title, url: fullUrl }).catch(() => {});
     }
 
     /* ---------------- ADSTERRA PLAYER BANNER SLOT ---------------- */
@@ -411,20 +546,11 @@ function startAccessGate() {
       frame.height = "250";
       frame.frameBorder = "0";
       frame.scrolling = "no";
-      frame.style.cssText =
-        "width:300px;max-width:100%;height:250px;border:0;overflow:hidden;border-radius:12px;background:transparent;display:block;margin:0 auto;";
+      frame.style.cssText = "width:300px;max-width:100%;height:250px;border:0;overflow:hidden;border-radius:12px;background:transparent;display:block;margin:0 auto;";
       frame.srcdoc =
         "<!DOCTYPE html><html><head><meta charset='utf-8'></head>" +
         "<body style='margin:0;padding:0;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden;'>" +
-        "<script>" +
-        "atOptions = {" +
-        "'key' : 'f6d71b33b548a23b325332bae957d639'," +
-        "'format' : 'iframe'," +
-        "'height' : 250," +
-        "'width' : 300," +
-        "'params' : {}" +
-        "};" +
-        "</scr" + "ipt>" +
+        "<script>atOptions={'key':'f6d71b33b548a23b325332bae957d639','format':'iframe','height':250,'width':300,'params':{}};</scr" + "ipt>" +
         "<script data-cfasync='false' src='https://carwheelcn.com/22/f6d71b33b548a23b325332bae957d639'></scr" + "ipt>" +
         "</body></html>";
       playerAdSlot.appendChild(frame);
@@ -443,36 +569,23 @@ function startAccessGate() {
     function attachVideoSource(videoEl, item, onFatalError) {
       if (!videoEl || !item || !item.playPath) return;
       cleanupVideoElement(videoEl);
-
       const useHls = Boolean(item.isHls);
       if (useHls && window.Hls && window.Hls.isSupported()) {
-        const hls = new window.Hls({
-          enableWorker: true,
-          lowLatencyMode: false,
-          backBufferLength: 30,
-        });
+        const hls = new window.Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
         videoEl._hls = hls;
         hls.on(window.Hls.Events.ERROR, (_evt, data) => {
           if (data && data.fatal) {
-            if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-              cleanupVideoElement(videoEl);
-              if (typeof onFatalError === "function") onFatalError();
-            } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-              try { hls.recoverMediaError(); } catch {
-                cleanupVideoElement(videoEl);
-                if (typeof onFatalError === "function") onFatalError();
-              }
-            } else {
-              cleanupVideoElement(videoEl);
-              if (typeof onFatalError === "function") onFatalError();
+            if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+              try { hls.recoverMediaError(); return; } catch {}
             }
+            cleanupVideoElement(videoEl);
+            if (typeof onFatalError === "function") onFatalError();
           }
         });
         hls.loadSource(item.playPath);
         hls.attachMedia(videoEl);
         return;
       }
-
       if (videoEl.getAttribute("src") !== item.playPath) {
         videoEl.src = item.playPath;
         try { videoEl.load(); } catch {}
@@ -499,7 +612,7 @@ function startAccessGate() {
       return false;
     }
 
-    /* ---------------- ACCOUNT / ACCESS / WATCH UNLOCK + ADSGRAM ---------------- */
+    /* ---------------- ACCOUNT / ACCESS / WATCH UNLOCK ---------------- */
 
     async function fetchMeState() {
       try {
@@ -507,20 +620,19 @@ function startAccessGate() {
         if (!res.ok) return;
         const data = await res.json();
         meState = data;
-        if (data.access && data.access.adsgramBlockId) {
-          initAdsgram(data.access.adsgramBlockId);
+        if (data.access && data.access.adsgramBlockId) initAdsgram(data.access.adsgramBlockId);
+        if (data.access && data.access.isAdmin) adminTopBtn.classList.add("show");
+        if (data.access && (data.access.isAdmin || data.access.isPremium)) {
+          vipTopBtn.textContent = data.access.isAdmin ? "👑 Admin" : "💎 VIP Active";
         }
-        if (data.access && data.access.isAdmin) {
-          adminTopBtn.classList.add("show");
-        }
+        renderWebsiteBroadcast();
         if (activeNav === "me") renderMeProfile();
       } catch {}
     }
 
     function willNeedAdBeforeWatch() {
       const acc = meState.access;
-      if (!acc) return false;
-      if (acc.isAdmin || acc.isPremium) return false;
+      if (!acc || acc.isAdmin || acc.isPremium) return false;
       return (acc.usedToday || 0) >= (acc.freeLimit ?? 5);
     }
 
@@ -530,44 +642,56 @@ function startAccessGate() {
     }
 
     async function unlockVideoForWatch(item) {
-      if (item.playPath) {
-        return { allowed: true, showAd: false, adsPerVideo: 0, item };
+      if (item.playPath) return { allowed: true, showAd: false, adsPerVideo: 0, item };
+
+      if (item.startParam && !item.watchKey) {
+        try {
+          const sr = await fetch("/api/start?p=" + encodeURIComponent(item.startParam), { headers: tgHeaders() });
+          const sd = await sr.json();
+          if (sd && sd.item && sd.item.watchKey) item.watchKey = sd.item.watchKey;
+        } catch {}
       }
+
       if (!item.watchKey) return { allowed: false };
 
       try {
-        const res = await fetch("/api/watch", {
+        let res = await fetch("/api/watch", {
           method: "POST",
           headers: tgHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ watchKey: item.watchKey }),
         });
-        const data = await res.json();
+        let data = await res.json();
+
+        if (!data.allowed && res.status === 403 && item.startParam) {
+          const sr = await fetch("/api/start?p=" + encodeURIComponent(item.startParam), { headers: tgHeaders() });
+          const sd = await sr.json();
+          if (sd && sd.item && sd.item.watchKey) {
+            item.watchKey = sd.item.watchKey;
+            res = await fetch("/api/watch", {
+              method: "POST",
+              headers: tgHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify({ watchKey: item.watchKey }),
+            });
+            data = await res.json();
+          }
+        }
+
         if (data.access) meState.access = data.access;
         if (data.plans) meState.plans = data.plans;
-
         if (!data.allowed) {
           showToast(data.error || "Video unavailable");
           return { allowed: false };
         }
-
         item.playPath = data.playPath;
         item.isHls = Boolean(data.isHls);
         if (data.thumbPath) item.thumbPath = data.thumbPath;
         if (data.startParam) item.startParam = data.startParam;
-        return {
-          allowed: true,
-          showAd: Boolean(data.showAd),
-          adsPerVideo: Number(data.adsPerVideo || 1),
-          item,
-        };
-      } catch {
-        return { allowed: false };
-      }
+        return { allowed: true, showAd: Boolean(data.showAd), adsPerVideo: Number(data.adsPerVideo || 1), item };
+      } catch { return { allowed: false }; }
     }
 
     function renderPlansAndQrHtml(access, plans) {
       const container = document.createElement("div");
-
       const plansBox = document.createElement("div");
       plansBox.className = "section-box";
       const pTitle = document.createElement("div");
@@ -581,7 +705,6 @@ function startAccessGate() {
         plans.forEach((pl) => {
           const card = document.createElement("div");
           card.className = "plan-card";
-
           const top = document.createElement("div");
           top.className = "plan-top";
           const t = document.createElement("div");
@@ -592,11 +715,9 @@ function startAccessGate() {
           pr.textContent = pl.price;
           top.appendChild(t);
           top.appendChild(pr);
-
           const dur = document.createElement("div");
           dur.className = "plan-dur";
           dur.textContent = "Validity: " + pl.duration_value + " " + pl.duration_unit;
-
           card.appendChild(top);
           card.appendChild(dur);
           if (pl.description) {
@@ -630,11 +751,9 @@ function startAccessGate() {
         qImg.src = access.qrCode;
         qImg.alt = "Payment QR Code";
         qrWrap.appendChild(qImg);
-
         const qNote = document.createElement("div");
         qNote.className = "plan-desc";
         qNote.textContent = "Pay via UPI / QR and send screenshot + your Telegram ID to Admin Support.";
-
         qrBox.appendChild(qTitle);
         qrBox.appendChild(qrWrap);
         qrBox.appendChild(qNote);
@@ -647,10 +766,8 @@ function startAccessGate() {
       sTitle.className = "section-title";
       sTitle.textContent = "💬 Admin Support";
       supBox.appendChild(sTitle);
-
       const supCard = document.createElement("div");
       supCard.className = "support-card";
-
       const supInfo = document.createElement("div");
       supInfo.className = "support-info";
       const sLbl = document.createElement("div");
@@ -663,7 +780,6 @@ function startAccessGate() {
       supInfo.appendChild(sLbl);
       supInfo.appendChild(sUname);
       supCard.appendChild(supInfo);
-
       if (cleanU) {
         const msgBtn = document.createElement("a");
         msgBtn.className = "btn active";
@@ -674,10 +790,8 @@ function startAccessGate() {
         msgBtn.textContent = "Message Admin";
         supCard.appendChild(msgBtn);
       }
-
       supBox.appendChild(supCard);
       container.appendChild(supBox);
-
       return container;
     }
 
@@ -686,17 +800,11 @@ function startAccessGate() {
       premiumModalBody.appendChild(renderPlansAndQrHtml(access, plans));
       premiumModal.classList.add("open");
     }
-
-    function closePremiumModal() {
-      premiumModal.classList.remove("open");
-    }
-
+    function closePremiumModal() { premiumModal.classList.remove("open"); }
     closePremiumModalBtn.addEventListener("click", closePremiumModal);
-    premiumModal.addEventListener("click", (e) => {
-      if (e.target === premiumModal) closePremiumModal();
-    });
+    premiumModal.addEventListener("click", (e) => { if (e.target === premiumModal) closePremiumModal(); });
 
-    /* ---------------- ADMIN PANEL LOGIC ---------------- */
+    /* ---------------- ADMIN PANEL (SETTINGS / BROADCAST / PLANS / PREMIUM) ---------------- */
 
     function resizeQrImage(file) {
       return new Promise((resolve, reject) => {
@@ -739,26 +847,20 @@ function startAccessGate() {
         adminModalBody.innerHTML = '<div class="plan-desc">Failed to load admin data.</div>';
       }
     }
-
-    function closeAdminModal() {
-      adminModal.classList.remove("open");
-    }
-
+    function closeAdminModal() { adminModal.classList.remove("open"); }
     adminTopBtn.addEventListener("click", openAdminModal);
     closeAdminModalBtn.addEventListener("click", closeAdminModal);
-    adminModal.addEventListener("click", (e) => {
-      if (e.target === adminModal) closeAdminModal();
-    });
+    adminModal.addEventListener("click", (e) => { if (e.target === adminModal) closeAdminModal(); });
 
     function renderAdminModal() {
       adminModalBody.innerHTML = "";
-
       const tabsWrap = document.createElement("div");
       tabsWrap.className = "adm-tabs";
       const tabDefs = [
-        { id: "settings", label: "⚙️ Settings & Ads" },
+        { id: "settings", label: "⚙️ Settings" },
+        { id: "broadcast", label: "📢 Broadcast" },
         { id: "plans", label: "💎 Plans (" + (adminData.plans?.length || 0) + ")" },
-        { id: "premium", label: "👑 Give Premium" },
+        { id: "premium", label: "👑 Premium" },
       ];
       tabDefs.forEach((td) => {
         const b = document.createElement("button");
@@ -777,34 +879,20 @@ function startAccessGate() {
         const pane = document.createElement("div");
         pane.innerHTML =
           '<div class="form-row">' +
-          '<div class="form-group"><label class="form-label">Free No-Ad / Day (IST ' +
-          (adminData.istDate || "") +
-          ')</label><input type="number" min="0" max="1000" class="form-input" id="admFreeLimit" value="' +
-          Number(s.free_daily_limit ?? 5) +
-          '"></div>' +
-          '<div class="form-group"><label class="form-label">Ads Per Video (1-10)</label><input type="number" min="1" max="10" class="form-input" id="admAdsPerVideo" value="' +
-          Number(s.ads_per_video ?? 1) +
-          '"></div>' +
+          '<div class="form-group"><label class="form-label">Free No-Ad / Day (IST ' + (adminData.istDate || "") + ')</label><input type="number" min="0" max="1000" class="form-input" id="admFreeLimit" value="' + Number(s.free_daily_limit ?? 5) + '"></div>' +
+          '<div class="form-group"><label class="form-label">Ads Per Video (1-10)</label><input type="number" min="1" max="10" class="form-input" id="admAdsPerVideo" value="' + Number(s.ads_per_video ?? 1) + '"></div>' +
           "</div>" +
-          '<div class="form-group"><label class="form-label">AdsGram Block ID</label><input type="text" class="form-input" id="admAdsgramBlock" value="' +
-          (s.adsgram_block_id || DEFAULT_ADSGRAM_BLOCK).replace(/"/g, "&quot;") +
-          '"></div>' +
-          '<div class="form-group"><label class="form-label">Support Telegram Username (without @)</label><input type="text" class="form-input" id="admSupportUname" placeholder="Indianvdosprtbot" value="' +
-          (s.support_username || "").replace(/"/g, "&quot;") +
-          '"></div>' +
+          '<div class="form-group"><label class="form-label">AdsGram Block ID</label><input type="text" class="form-input" id="admAdsgramBlock" value="' + (s.adsgram_block_id || DEFAULT_ADSGRAM_BLOCK).replace(/"/g, "&quot;") + '"></div>' +
+          '<div class="form-group"><label class="form-label">Support Telegram Username (without @)</label><input type="text" class="form-input" id="admSupportUname" placeholder="Indianvdosprtbot" value="' + (s.support_username || "").replace(/"/g, "&quot;") + '"></div>' +
           '<div class="form-group"><label class="form-label">Upload Payment QR Code Image</label><input type="file" accept="image/*" class="form-input" id="admQrFile"></div>' +
-          '<div class="form-group"><label class="form-label">Or QR Code URL / Data</label><input type="text" class="form-input" id="admQrUrl" placeholder="https://..." value="' +
-          (s.qr_code || "").replace(/"/g, "&quot;") +
-          '"></div>' +
+          '<div class="form-group"><label class="form-label">Or QR Code URL / Data</label><input type="text" class="form-input" id="admQrUrl" placeholder="https://..." value="' + (s.qr_code || "").replace(/"/g, "&quot;") + '"></div>' +
           '<div id="admQrPreviewWrap" style="text-align:center;margin-bottom:12px;"></div>' +
           '<div style="display:flex;gap:8px;"><button class="btn active" id="admSaveSettingsBtn" style="flex:1;">💾 Save Settings</button><button class="btn danger" id="admClearQrBtn">Clear QR</button></div>';
-
         adminModalBody.appendChild(pane);
 
         const qrInput = document.getElementById("admQrUrl");
         const qrFile = document.getElementById("admQrFile");
         const previewWrap = document.getElementById("admQrPreviewWrap");
-
         function updatePreview() {
           const val = qrInput.value.trim();
           previewWrap.innerHTML = val
@@ -813,25 +901,12 @@ function startAccessGate() {
         }
         updatePreview();
         qrInput.addEventListener("input", updatePreview);
-
         qrFile.addEventListener("change", async (e) => {
           const f = e.target.files && e.target.files[0];
           if (!f) return;
-          try {
-            const dataUrl = await resizeQrImage(f);
-            qrInput.value = dataUrl;
-            updatePreview();
-            showToast("✓ QR image ready! Click Save Settings");
-          } catch {
-            showToast("Could not read image");
-          }
+          try { qrInput.value = await resizeQrImage(f); updatePreview(); showToast("✓ QR image ready!"); } catch { showToast("Could not read image"); }
         });
-
-        document.getElementById("admClearQrBtn").addEventListener("click", () => {
-          qrInput.value = "";
-          updatePreview();
-        });
-
+        document.getElementById("admClearQrBtn").addEventListener("click", () => { qrInput.value = ""; updatePreview(); });
         document.getElementById("admSaveSettingsBtn").addEventListener("click", async () => {
           const payload = {
             free_daily_limit: document.getElementById("admFreeLimit").value,
@@ -840,25 +915,166 @@ function startAccessGate() {
             support_username: document.getElementById("admSupportUname").value,
             qr_code: qrInput.value.trim(),
           };
-          const res = await fetch("/api/admin/settings", {
+          const res = await fetch("/api/admin/settings", { method: "POST", headers: tgHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload) });
+          const out = await res.json();
+          if (out.ok) {
+            adminData.settings = Object.assign({}, adminData.settings, {
+              free_daily_limit: String(payload.free_daily_limit), ads_per_video: String(payload.ads_per_video),
+              adsgram_block_id: payload.adsgram_block_id, support_username: payload.support_username.replace(/^@+/, ""), qr_code: payload.qr_code,
+            });
+            initAdsgram(payload.adsgram_block_id);
+            fetchMeState();
+            showToast("✓ Settings Saved!");
+          } else showToast(out.error || "Save failed");
+        });
+      }
+
+      if (activeAdminTab === "broadcast") {
+        const s = adminData.settings || {};
+        const stats = adminData.botStats || { total: 0, active: 0 };
+        const pane = document.createElement("div");
+
+        const webCard = document.createElement("div");
+        webCard.className = "adm-card";
+        webCard.innerHTML =
+          '<div class="adm-card-title"><span>🌐 Website / Mini App Broadcast</span><span class="adm-stat-pill">' +
+          (s.broadcast_active === "1" ? "LIVE NOW" : "OFF") +
+          "</span></div>" +
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Display Mode</label><select class="form-select" id="admBcStyle"><option value="banner"' + (s.broadcast_style !== "popup" ? " selected" : "") + '>Top Banner</option><option value="popup"' + (s.broadcast_style === "popup" ? " selected" : "") + '>Center Popup</option></select></div>' +
+          '<div class="form-group"><label class="form-label">Title</label><input type="text" class="form-input" id="admBcTitle" placeholder="Important Update" value="' + (s.broadcast_title || "").replace(/"/g, "&quot;") + '"></div>' +
+          "</div>" +
+          '<div class="form-group"><label class="form-label">Broadcast Message (Shows on Mini App)</label><textarea class="form-textarea" id="admBcWebMsg" placeholder="New HD collection added today! Check it out..."></textarea></div>' +
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Button Text (Optional)</label><input type="text" class="form-input" id="admBcWebBtnTxt" placeholder="Join Channel" value="' + (s.broadcast_btn_text || "").replace(/"/g, "&quot;") + '"></div>' +
+          '<div class="form-group"><label class="form-label">Button URL (Optional)</label><input type="url" class="form-input" id="admBcWebBtnUrl" placeholder="https://t.me/..." value="' + (s.broadcast_btn_url || "").replace(/"/g, "&quot;") + '"></div>' +
+          "</div>" +
+          '<div style="display:flex;gap:8px;"><button class="btn active" id="admBcWebPublish" style="flex:1;">📢 Publish on Website</button><button class="btn danger" id="admBcWebClear">Hide / Clear</button></div>';
+
+        const botCard = document.createElement("div");
+        botCard.className = "adm-card";
+        botCard.innerHTML =
+          '<div class="adm-card-title"><span>🤖 Bot Personal DM Broadcast</span><span class="adm-stat-pill">Active: ' + stats.active + " / Total: " + stats.total + "</span></div>" +
+          '<div class="form-group"><label class="form-label">Personal Message for All Bot Users</label><textarea class="form-textarea" id="admBcBotMsg" placeholder="🔥 Hey! New viral videos uploaded. Tap below to watch now!"></textarea></div>' +
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Extra Button Text (Optional)</label><input type="text" class="form-input" id="admBcBotBtnTxt" placeholder="Join Channel"></div>' +
+          '<div class="form-group"><label class="form-label">Extra Button URL (Optional)</label><input type="url" class="form-input" id="admBcBotBtnUrl" placeholder="https://t.me/..."></div>' +
+          "</div>" +
+          '<label class="adm-check-row"><input type="checkbox" id="admBcIncludeApp" checked> Include "⚡ Open Indianvideos" Mini App button</label>' +
+          '<div style="display:flex;gap:8px;"><button class="btn active" id="admBcBotSend" style="flex:1;">🚀 Send to All Bot Users</button><button class="btn danger" id="admBcBotStop" style="display:none;">⏹ Stop</button></div>' +
+          '<div class="bc-progress" id="admBcProgress"></div>';
+
+        pane.appendChild(webCard);
+        pane.appendChild(botCard);
+        adminModalBody.appendChild(pane);
+
+        document.getElementById("admBcWebMsg").value = s.broadcast_message || "";
+
+        document.getElementById("admBcWebPublish").addEventListener("click", async () => {
+          const payload = {
+            active: true,
+            style: document.getElementById("admBcStyle").value,
+            title: document.getElementById("admBcTitle").value.trim() || "Announcement",
+            message: document.getElementById("admBcWebMsg").value.trim(),
+            btn_text: document.getElementById("admBcWebBtnTxt").value.trim(),
+            btn_url: document.getElementById("admBcWebBtnUrl").value.trim(),
+          };
+          const res = await fetch("/api/admin/broadcast/website", {
             method: "POST",
             headers: tgHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify(payload),
           });
           const out = await res.json();
           if (out.ok) {
-            adminData.settings = {
-              free_daily_limit: String(payload.free_daily_limit),
-              ads_per_video: String(payload.ads_per_video),
-              adsgram_block_id: payload.adsgram_block_id,
-              support_username: payload.support_username.replace(/^@+/, ""),
-              qr_code: payload.qr_code,
-            };
-            initAdsgram(payload.adsgram_block_id);
-            fetchMeState();
-            showToast("✓ Settings Saved!");
-          } else {
-            showToast(out.error || "Save failed");
+            try { localStorage.removeItem(BC_DISMISS_KEY); } catch {}
+            adminData.settings.broadcast_active = "1";
+            adminData.settings.broadcast_style = payload.style;
+            adminData.settings.broadcast_title = payload.title;
+            adminData.settings.broadcast_message = payload.message;
+            adminData.settings.broadcast_btn_text = payload.btn_text;
+            adminData.settings.broadcast_btn_url = payload.btn_url;
+            await fetchMeState();
+            renderAdminModal();
+            showToast("📢 Website broadcast is LIVE!");
+          } else showToast(out.error || "Failed to publish");
+        });
+
+        document.getElementById("admBcWebClear").addEventListener("click", async () => {
+          const res = await fetch("/api/admin/broadcast/website", {
+            method: "POST",
+            headers: tgHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ active: false, message: "" }),
+          });
+          const out = await res.json();
+          if (out.ok) {
+            adminData.settings.broadcast_active = "0";
+            adminData.settings.broadcast_message = "";
+            await fetchMeState();
+            renderAdminModal();
+            showToast("Website broadcast hidden");
+          }
+        });
+
+        const sendBtn = document.getElementById("admBcBotSend");
+        const stopBtn = document.getElementById("admBcBotStop");
+        const progBox = document.getElementById("admBcProgress");
+
+        stopBtn.addEventListener("click", () => {
+          botBcStopRequested = true;
+          stopBtn.disabled = true;
+        });
+
+        sendBtn.addEventListener("click", async () => {
+          if (botBcRunning) return;
+          const message = document.getElementById("admBcBotMsg").value.trim();
+          if (!message) { showToast("Enter bot message first"); return; }
+
+          botBcRunning = true;
+          botBcStopRequested = false;
+          sendBtn.disabled = true;
+          stopBtn.style.display = "inline-flex";
+          stopBtn.disabled = false;
+          progBox.classList.add("show");
+          progBox.textContent = "Starting broadcast...";
+
+          let afterId = "";
+          let totalSent = 0;
+          let totalFailed = 0;
+          let done = false;
+
+          try {
+            while (!done && !botBcStopRequested) {
+              const res = await fetch("/api/admin/broadcast/bot", {
+                method: "POST",
+                headers: tgHeaders({ "Content-Type": "application/json" }),
+                body: JSON.stringify({
+                  message,
+                  btn_text: document.getElementById("admBcBotBtnTxt").value.trim(),
+                  btn_url: document.getElementById("admBcBotBtnUrl").value.trim(),
+                  include_app_btn: document.getElementById("admBcIncludeApp").checked,
+                  after_id: afterId,
+                }),
+              });
+              const out = await res.json();
+              if (!res.ok || !out.ok) {
+                progBox.textContent = "❌ Error: " + (out.error || "Failed");
+                break;
+              }
+              totalSent += out.sent || 0;
+              totalFailed += out.failed || 0;
+              afterId = out.nextAfterId || "";
+              done = Boolean(out.done);
+              progBox.textContent = (done ? "✅ Complete! " : "⏳ Sending... ") + "Sent: " + totalSent + " • Skipped/Blocked: " + totalFailed;
+            }
+            if (botBcStopRequested) {
+              progBox.textContent = "⏹ Stopped. Sent: " + totalSent + " • Skipped/Blocked: " + totalFailed;
+            }
+          } catch {
+            progBox.textContent = "❌ Network error. Sent so far: " + totalSent;
+          } finally {
+            botBcRunning = false;
+            sendBtn.disabled = false;
+            stopBtn.style.display = "none";
           }
         });
       }
@@ -877,89 +1093,55 @@ function startAccessGate() {
           '<div class="form-group"><label class="form-label">Description (Optional)</label><input type="text" class="form-input" id="admPlanDesc" placeholder="Unlimited Videos • No Ads"></div>' +
           '<button class="btn active" id="admAddPlanBtn" style="width:100%;">➕ Add Plan</button>' +
           '<div class="adm-list" id="admPlansList"></div>';
-
         adminModalBody.appendChild(pane);
 
-        function drawPlansList() {
-          const list = document.getElementById("admPlansList");
-          list.innerHTML = "";
-          if (!adminData.plans || !adminData.plans.length) {
-            list.innerHTML = '<div class="plan-desc">No plans added yet.</div>';
-            return;
-          }
+        const list = document.getElementById("admPlansList");
+        if (!adminData.plans || !adminData.plans.length) {
+          list.innerHTML = '<div class="plan-desc">No plans added yet.</div>';
+        } else {
           adminData.plans.forEach((pl) => {
             const row = document.createElement("div");
             row.className = "adm-row";
             const main = document.createElement("div");
             main.className = "adm-row-main";
-            main.innerHTML =
-              '<div class="adm-row-title">' +
-              pl.title +
-              " — " +
-              pl.price +
-              '</div><div class="adm-row-sub">' +
-              pl.duration_value +
-              " " +
-              pl.duration_unit +
-              (pl.description ? " • " + pl.description : "") +
-              "</div>";
+            const t = document.createElement("div"); t.className = "adm-row-title"; t.textContent = pl.title + " — " + pl.price;
+            const s = document.createElement("div"); s.className = "adm-row-sub"; s.textContent = pl.duration_value + " " + pl.duration_unit + (pl.description ? " • " + pl.description : "");
+            main.appendChild(t); main.appendChild(s);
             const del = document.createElement("button");
             del.className = "btn danger";
             del.textContent = "Delete";
             del.addEventListener("click", async () => {
               const r = await fetch("/api/admin/plans?id=" + pl.id, { method: "DELETE", headers: tgHeaders() });
               const d = await r.json();
-              if (d.ok) {
-                adminData.plans = d.plans;
-                fetchMeState();
-                renderAdminModal();
-                showToast("✓ Plan deleted");
-              }
+              if (d.ok) { adminData.plans = d.plans; fetchMeState(); renderAdminModal(); showToast("✓ Plan deleted"); }
             });
             row.appendChild(main);
             row.appendChild(del);
             list.appendChild(row);
           });
         }
-        drawPlansList();
 
         document.getElementById("admAddPlanBtn").addEventListener("click", async () => {
           const body = {
-            title: document.getElementById("admPlanTitle").value,
-            price: document.getElementById("admPlanPrice").value,
-            duration_value: document.getElementById("admPlanDurVal").value,
-            duration_unit: document.getElementById("admPlanDurUnit").value,
+            title: document.getElementById("admPlanTitle").value, price: document.getElementById("admPlanPrice").value,
+            duration_value: document.getElementById("admPlanDurVal").value, duration_unit: document.getElementById("admPlanDurUnit").value,
             description: document.getElementById("admPlanDesc").value,
           };
-          const r = await fetch("/api/admin/plans", {
-            method: "POST",
-            headers: tgHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify(body),
-          });
+          const r = await fetch("/api/admin/plans", { method: "POST", headers: tgHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
           const d = await r.json();
-          if (d.ok) {
-            adminData.plans = d.plans;
-            fetchMeState();
-            renderAdminModal();
-            showToast("✓ Plan Added!");
-          } else {
-            showToast(d.error || "Failed");
-          }
+          if (d.ok) { adminData.plans = d.plans; fetchMeState(); renderAdminModal(); showToast("✓ Plan Added!"); }
+          else showToast(d.error || "Failed");
         });
       }
 
       if (activeAdminTab === "premium") {
         const pane = document.createElement("div");
         let planOpts = '<option value="">-- Custom Duration --</option>';
-        (adminData.plans || []).forEach((pl, idx) => {
-          planOpts += '<option value="' + idx + '">' + pl.title + " (" + pl.duration_value + " " + pl.duration_unit + ")</option>";
-        });
+        (adminData.plans || []).forEach((pl, idx) => { planOpts += '<option value="' + idx + '">' + pl.title + " (" + pl.duration_value + " " + pl.duration_unit + ")</option>"; });
 
         pane.innerHTML =
           '<div class="form-group"><label class="form-label">User Telegram ID</label><input type="text" inputmode="numeric" class="form-input" id="admPremUid" placeholder="e.g. 123456789"></div>' +
-          '<div class="form-group"><label class="form-label">Quick Select Plan (Optional)</label><select class="form-select" id="admPremPlanSelect">' +
-          planOpts +
-          "</select></div>" +
+          '<div class="form-group"><label class="form-label">Quick Select Plan (Optional)</label><select class="form-select" id="admPremPlanSelect">' + planOpts + "</select></div>" +
           '<div class="form-row">' +
           '<div class="form-group"><label class="form-label">Duration Value</label><input type="number" min="1" class="form-input" id="admPremDurVal" value="7"></div>' +
           '<div class="form-group"><label class="form-label">Duration Unit</label><select class="form-select" id="admPremDurUnit"><option value="minutes">Minutes</option><option value="days" selected>Days</option><option value="weeks">Weeks</option><option value="months">Months</option></select></div>' +
@@ -967,7 +1149,6 @@ function startAccessGate() {
           '<div class="form-group"><label class="form-label">Plan Label</label><input type="text" class="form-input" id="admPremLabel" value="7 Days VIP"></div>' +
           '<button class="btn active" id="admGrantPremBtn" style="width:100%;">✅ Activate No-Ad Premium (IST Auto-Expire)</button>' +
           '<div class="adm-list" id="admPremList"></div>';
-
         adminModalBody.appendChild(pane);
 
         const sel = document.getElementById("admPremPlanSelect");
@@ -994,33 +1175,17 @@ function startAccessGate() {
             row.className = "adm-row";
             const main = document.createElement("div");
             main.className = "adm-row-main";
-            main.innerHTML =
-              '<div class="adm-row-title">ID: ' +
-              u.user_id +
-              " • " +
-              (u.plan_label || "Premium") +
-              '</div><div class="adm-row-sub"><span class="' +
-              (isActive ? "badge-exp-ok" : "badge-exp-no") +
-              '">' +
-              (isActive ? "ACTIVE" : "EXPIRED") +
-              "</span> • Exp: " +
-              formatIstTime(Number(u.expires_at)) +
-              "</div>";
+            const t = document.createElement("div"); t.className = "adm-row-title"; t.textContent = "ID: " + u.user_id + " • " + (u.plan_label || "Premium");
+            const s = document.createElement("div"); s.className = "adm-row-sub";
+            s.innerHTML = '<span class="' + (isActive ? "badge-exp-ok" : "badge-exp-no") + '">' + (isActive ? "ACTIVE" : "EXPIRED") + "</span> • Exp: " + formatIstTime(Number(u.expires_at));
+            main.appendChild(t); main.appendChild(s);
             const rev = document.createElement("button");
             rev.className = "btn danger";
             rev.textContent = "Remove";
             rev.addEventListener("click", async () => {
-              const r = await fetch("/api/admin/premium?user_id=" + encodeURIComponent(u.user_id), {
-                method: "DELETE",
-                headers: tgHeaders(),
-              });
+              const r = await fetch("/api/admin/premium?user_id=" + encodeURIComponent(u.user_id), { method: "DELETE", headers: tgHeaders() });
               const d = await r.json();
-              if (d.ok) {
-                adminData.premiumUsers = d.premiumUsers;
-                drawPremList();
-                fetchMeState();
-                showToast("✓ Premium removed");
-              }
+              if (d.ok) { adminData.premiumUsers = d.premiumUsers; drawPremList(); fetchMeState(); showToast("✓ Premium removed"); }
             });
             row.appendChild(main);
             row.appendChild(rev);
@@ -1036,20 +1201,10 @@ function startAccessGate() {
             duration_unit: document.getElementById("admPremDurUnit").value,
             plan_label: document.getElementById("admPremLabel").value.trim(),
           };
-          const r = await fetch("/api/admin/premium", {
-            method: "POST",
-            headers: tgHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify(body),
-          });
+          const r = await fetch("/api/admin/premium", { method: "POST", headers: tgHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
           const d = await r.json();
-          if (d.ok) {
-            adminData.premiumUsers = d.premiumUsers;
-            drawPremList();
-            fetchMeState();
-            showToast("✓ Premium activated until " + formatIstTime(d.expiresAt));
-          } else {
-            showToast(d.error || "Failed");
-          }
+          if (d.ok) { adminData.premiumUsers = d.premiumUsers; drawPremList(); fetchMeState(); showToast("✓ Premium activated!"); }
+          else showToast(d.error || "Failed");
         });
       }
     }
@@ -1057,17 +1212,13 @@ function startAccessGate() {
     /* ---------------- 4-TAB BAR (HOME / TRENDING / SHORTS / ME) ---------------- */
 
     function pauseAllShorts() {
-      shortsView.querySelectorAll("video").forEach((v) => {
-        try { v.pause(); } catch {}
-      });
+      shortsView.querySelectorAll("video").forEach((v) => { try { v.pause(); } catch {} });
     }
 
     function switchNav(nav) {
       activeNav = nav;
-      document.querySelectorAll("[data-nav]").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.nav === nav);
-      });
-
+      showingSavedOnly = false;
+      document.querySelectorAll("[data-nav]").forEach((btn) => btn.classList.toggle("active", btn.dataset.nav === nav));
       document.body.classList.toggle("shorts-mode", nav === "shorts");
       toolbar.classList.toggle("hidden", nav === "shorts" || nav === "me");
       feedSection.classList.toggle("hidden", nav === "shorts" || nav === "me");
@@ -1075,12 +1226,8 @@ function startAccessGate() {
       meView.classList.toggle("active", nav === "me");
 
       if (nav !== "shorts") pauseAllShorts();
-
       if (nav === "home") {
-        if (activeTab === "newest" && !activeCatId) {
-          activeTab = "random";
-          updateActiveButtons();
-        }
+        if (activeTab === "newest" && !activeCatId) { activeTab = "random"; updateActiveButtons(); }
         loadContent(false);
       } else if (nav === "trending") {
         activeTab = "newest";
@@ -1088,20 +1235,15 @@ function startAccessGate() {
         updateActiveButtons();
         loadContent(false);
       } else if (nav === "shorts") {
-        if (shortsItems.length === 0) {
-          loadMoreShorts();
-        } else {
-          playVisibleShort();
-        }
+        if (shortsItems.length === 0) loadMoreShorts();
+        else playVisibleShort();
       } else if (nav === "me") {
         renderMeProfile();
         fetchMeState();
       }
     }
 
-    document.querySelectorAll("[data-nav]").forEach((btn) => {
-      btn.addEventListener("click", () => switchNav(btn.dataset.nav));
-    });
+    document.querySelectorAll("[data-nav]").forEach((btn) => btn.addEventListener("click", () => switchNav(btn.dataset.nav)));
 
     /* ---------------- INSTAGRAM-STYLE SHORTS PLAYER ---------------- */
 
@@ -1112,12 +1254,8 @@ function startAccessGate() {
           const slide = entry.target;
           const vid = slide.querySelector("video");
           if (!vid) return;
-
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
-            activateShortSlide(slide);
-          } else {
-            vid.pause();
-          }
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) activateShortSlide(slide);
+          else vid.pause();
         });
       },
       { root: shortsView, threshold: [0.6] }
@@ -1130,9 +1268,7 @@ function startAccessGate() {
       const nextVid = nextSlide.querySelector("video");
       if (nextVid) {
         nextVid.preload = "auto";
-        if (nextVid.getAttribute("src") !== nextItem.playPath) {
-          nextVid.src = nextItem.playPath;
-        }
+        if (nextVid.getAttribute("src") !== nextItem.playPath) nextVid.src = nextItem.playPath;
       }
     }
 
@@ -1141,45 +1277,29 @@ function startAccessGate() {
       const item = shortsItems[idx];
       const vid = slide.querySelector("video");
       if (!item || !vid) return;
-
-      shortsView.querySelectorAll("video").forEach((other) => {
-        if (other !== vid) other.pause();
-      });
+      shortsView.querySelectorAll("video").forEach((other) => { if (other !== vid) other.pause(); });
 
       if (!item.playPath) {
         slide.classList.add("loading");
         const needsAdNow = willNeedAdBeforeWatch();
         let res;
         if (needsAdNow) {
-          const [, unlockRes] = await Promise.all([
-            showAdsgramSequence(getAdsPerVideoCount()),
-            unlockVideoForWatch(item),
-          ]);
+          const [, unlockRes] = await Promise.all([showAdsgramSequence(getAdsPerVideoCount()), unlockVideoForWatch(item)]);
           res = unlockRes;
         } else {
           res = await unlockVideoForWatch(item);
-          if (res.allowed && res.showAd) {
-            await showAdsgramSequence(getAdsPerVideoCount(res.adsPerVideo));
-          }
+          if (res.allowed && res.showAd) await showAdsgramSequence(getAdsPerVideoCount(res.adsPerVideo));
         }
         slide.classList.remove("loading");
-        if (!res || !res.allowed) {
-          slide.classList.add("paused");
-          return;
-        }
+        if (!res || !res.allowed) { slide.classList.add("paused"); return; }
       }
 
       if (item.playPath) {
         vid.preload = "auto";
         attachVideoSource(vid, item, async () => {
           const refreshed = await refreshItemStream(item);
-          if (refreshed) {
-            attachVideoSource(vid, item);
-            vid.play().catch(() => {});
-          } else {
-            slide.classList.remove("loading");
-            slide.classList.add("paused");
-          }
+          if (refreshed) { attachVideoSource(vid, item); vid.play().catch(() => {}); }
+          else { slide.classList.remove("loading"); slide.classList.add("paused"); }
         });
       }
 
@@ -1188,19 +1308,14 @@ function startAccessGate() {
         await vid.play();
         slide.classList.remove("paused");
       } catch {
-        vid.muted = true;
-        shortsMuted = true;
-        updateShortsMuteIcons();
+        vid.muted = true; shortsMuted = true; updateShortsMuteIcons();
         vid.play().catch(() => {});
         slide.classList.remove("paused");
       }
 
       preloadNextShort(idx + 1);
       preloadNextShort(idx + 2);
-
-      if (idx >= shortsItems.length - 3) {
-        loadMoreShorts();
-      }
+      if (idx >= shortsItems.length - 3) loadMoreShorts();
     }
 
     function playVisibleShort() {
@@ -1209,9 +1324,7 @@ function startAccessGate() {
     }
 
     function updateShortsMuteIcons() {
-      shortsView.querySelectorAll(".short-mute-btn").forEach((b) => {
-        b.textContent = shortsMuted ? "🔇" : "🔊";
-      });
+      shortsView.querySelectorAll(".short-mute-btn").forEach((b) => { b.textContent = shortsMuted ? "🔇" : "🔊"; });
     }
 
     function createShortSlide(item, idx) {
@@ -1234,99 +1347,47 @@ function startAccessGate() {
       vid.addEventListener("error", async () => {
         if (!vid.getAttribute("src") && !vid._hls) return;
         const refreshed = await refreshItemStream(item);
-        if (refreshed) {
-          attachVideoSource(vid, item);
-          vid.play().catch(() => {});
-        } else {
-          slide.classList.remove("loading");
-          slide.classList.add("paused");
-        }
+        if (refreshed) { attachVideoSource(vid, item); vid.play().catch(() => {}); }
+        else { slide.classList.remove("loading"); slide.classList.add("paused"); }
       });
 
       vid.addEventListener("click", async () => {
-        if (!item.playPath) {
-          await activateShortSlide(slide);
-          return;
-        }
-        if (vid.paused) {
-          vid.play().catch(() => {});
-          slide.classList.remove("paused");
-        } else {
-          vid.pause();
-          slide.classList.add("paused");
-        }
+        if (!item.playPath) { await activateShortSlide(slide); return; }
+        if (vid.paused) { vid.play().catch(() => {}); slide.classList.remove("paused"); }
+        else { vid.pause(); slide.classList.add("paused"); }
       });
 
-      const scrim = document.createElement("div");
-      scrim.className = "short-scrim";
-
-      const playBadge = document.createElement("div");
-      playBadge.className = "short-play-badge";
-      playBadge.textContent = "▶";
-
-      const spinWrap = document.createElement("div");
-      spinWrap.className = "short-spinner";
-      spinWrap.innerHTML = '<div class="spinner"></div>';
-
-      const actions = document.createElement("div");
-      actions.className = "short-actions";
+      const scrim = document.createElement("div"); scrim.className = "short-scrim";
+      const playBadge = document.createElement("div"); playBadge.className = "short-play-badge"; playBadge.textContent = "▶";
+      const spinWrap = document.createElement("div"); spinWrap.className = "short-spinner"; spinWrap.innerHTML = '<div class="spinner"></div>';
+      const actions = document.createElement("div"); actions.className = "short-actions";
 
       const muteBtn = document.createElement("button");
       muteBtn.className = "short-act-btn short-mute-btn";
-      muteBtn.title = "Mute / Unmute";
       muteBtn.textContent = shortsMuted ? "🔇" : "🔊";
-      muteBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        shortsMuted = !shortsMuted;
-        vid.muted = shortsMuted;
-        updateShortsMuteIcons();
-      });
+      muteBtn.addEventListener("click", (e) => { e.stopPropagation(); shortsMuted = !shortsMuted; vid.muted = shortsMuted; updateShortsMuteIcons(); });
 
       const shareBtn = document.createElement("button");
       shareBtn.className = "short-act-btn";
-      shareBtn.title = "Share";
       shareBtn.textContent = "🔗";
-      shareBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        sharePost(item);
-      });
+      shareBtn.addEventListener("click", (e) => { e.stopPropagation(); sharePost(item); });
 
       const expandBtn = document.createElement("button");
       expandBtn.className = "short-act-btn";
-      expandBtn.title = "Full Player";
       expandBtn.textContent = "⛶";
-      expandBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        vid.pause();
-        openItem(item);
-      });
+      expandBtn.addEventListener("click", (e) => { e.stopPropagation(); vid.pause(); openItem(item); });
 
-      actions.appendChild(muteBtn);
-      actions.appendChild(shareBtn);
-      actions.appendChild(expandBtn);
+      actions.appendChild(muteBtn); actions.appendChild(shareBtn); actions.appendChild(expandBtn);
 
-      const info = document.createElement("div");
-      info.className = "short-info";
-
-      const title = document.createElement("div");
-      title.className = "short-title";
-      title.textContent = item.title;
-
-      const sub = document.createElement("div");
-      sub.className = "short-sub";
+      const info = document.createElement("div"); info.className = "short-info";
+      const title = document.createElement("div"); title.className = "short-title"; title.textContent = item.title;
+      const sub = document.createElement("div"); sub.className = "short-sub";
       const dur = formatDuration(item.duration);
       sub.textContent = (dur ? dur + " • " : "") + (item.date ? new Date(item.date).toLocaleDateString() : "Indianvideos Shorts");
+      info.appendChild(title); info.appendChild(sub);
 
-      info.appendChild(title);
-      info.appendChild(sub);
-
-      slide.appendChild(vid);
-      slide.appendChild(scrim);
-      slide.appendChild(playBadge);
-      slide.appendChild(spinWrap);
-      slide.appendChild(actions);
-      slide.appendChild(info);
-
+      slide.appendChild(vid); slide.appendChild(scrim); slide.appendChild(playBadge);
+      slide.appendChild(spinWrap); slide.appendChild(actions); slide.appendChild(info);
       return slide;
     }
 
@@ -1336,8 +1397,7 @@ function startAccessGate() {
       try {
         const res = await fetch("/api/videos?tab=random&limit=12&_t=" + Date.now(), { headers: tgHeaders() });
         const data = await res.json();
-        const items = data.items || [];
-        items.forEach((item) => {
+        (data.items || []).forEach((item) => {
           const idx = shortsItems.length;
           shortsItems.push(item);
           const slide = createShortSlide(item, idx);
@@ -1348,13 +1408,12 @@ function startAccessGate() {
       shortsLoading = false;
     }
 
-    /* ---------------- ME PROFILE + PLANS + QR + SUPPORT ---------------- */
+    /* ---------------- ME PROFILE ---------------- */
 
     function renderMeProfile() {
       const user = getTelegramUser();
       const access = meState.access || {};
       const plans = meState.plans || [];
-
       const fullName = user ? [user.first_name, user.last_name].filter(Boolean).join(" ") || "Telegram User" : "Guest User";
       const initials = fullName.trim().slice(0, 1).toUpperCase() || "T";
       const usernameText = user && user.username ? "@" + user.username : user ? "Telegram Member" : "Not opened in Telegram";
@@ -1367,111 +1426,46 @@ function startAccessGate() {
       const avatar = document.createElement("div");
       avatar.className = "me-avatar";
       if (user && user.photo_url) {
-        const img = document.createElement("img");
-        img.src = user.photo_url;
-        img.alt = fullName;
-        avatar.appendChild(img);
-      } else {
-        avatar.textContent = initials;
-      }
+        const img = document.createElement("img"); img.src = user.photo_url; img.alt = fullName; avatar.appendChild(img);
+      } else { avatar.textContent = initials; }
 
-      const nameEl = document.createElement("div");
-      nameEl.className = "me-name";
-      nameEl.textContent = fullName;
-
-      const unameEl = document.createElement("div");
-      unameEl.className = "me-username";
-      unameEl.textContent = usernameText;
-
+      const nameEl = document.createElement("div"); nameEl.className = "me-name"; nameEl.textContent = fullName;
+      const unameEl = document.createElement("div"); unameEl.className = "me-username"; unameEl.textContent = usernameText;
       const badge = document.createElement("div");
-      if (access.isAdmin) {
-        badge.className = "status-badge admin";
-        badge.textContent = "👑 ADMIN • NO ADS • UNLIMITED";
-      } else if (access.isPremium && access.premium) {
-        badge.className = "status-badge premium";
-        badge.textContent = "💎 " + access.premium.planLabel + " • NO ADS • Exp: " + formatIstTime(access.premium.expiresAt);
-      } else {
-        badge.className = "status-badge free";
-        badge.textContent = "🆓 FREE PLAN (AD + UNLIMITED)";
-      }
+      if (access.isAdmin) { badge.className = "status-badge admin"; badge.textContent = "👑 ADMIN • NO ADS • UNLIMITED"; }
+      else if (access.isPremium && access.premium) { badge.className = "status-badge premium"; badge.textContent = "💎 " + access.premium.planLabel + " • NO ADS • Exp: " + formatIstTime(access.premium.expiresAt); }
+      else { badge.className = "status-badge free"; badge.textContent = "🆓 FREE PLAN (AD + UNLIMITED)"; }
 
-      const idBox = document.createElement("div");
-      idBox.className = "me-id-box";
-
+      const idBox = document.createElement("div"); idBox.className = "me-id-box";
       const idLeft = document.createElement("div");
-      const idLbl = document.createElement("div");
-      idLbl.className = "me-id-label";
-      idLbl.textContent = "Telegram User ID";
-      const idVal = document.createElement("div");
-      idVal.className = "me-id-val";
-      idVal.textContent = tgIdText;
-      idLeft.appendChild(idLbl);
-      idLeft.appendChild(idVal);
+      idLeft.innerHTML = '<div class="me-id-label">Telegram User ID</div><div class="me-id-val">' + tgIdText + "</div>";
       idBox.appendChild(idLeft);
-
       if (user && user.id) {
-        const copyBtn = document.createElement("button");
-        copyBtn.className = "btn active";
-        copyBtn.textContent = "Copy ID";
-        copyBtn.addEventListener("click", async () => {
-          try {
-            await navigator.clipboard.writeText(String(user.id));
-            showToast("✓ Telegram ID copied!");
-          } catch {}
-        });
+        const copyBtn = document.createElement("button"); copyBtn.className = "btn active"; copyBtn.textContent = "Copy ID";
+        copyBtn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(String(user.id)); showToast("✓ Telegram ID copied!"); } catch {} });
         idBox.appendChild(copyBtn);
       }
 
-      card.appendChild(avatar);
-      card.appendChild(nameEl);
-      card.appendChild(unameEl);
-      card.appendChild(badge);
-      card.appendChild(idBox);
+      card.appendChild(avatar); card.appendChild(nameEl); card.appendChild(unameEl); card.appendChild(badge); card.appendChild(idBox);
 
       if (access.isAdmin) {
         const admBtn = document.createElement("button");
-        admBtn.className = "btn active";
-        admBtn.style.width = "100%";
-        admBtn.style.marginTop = "12px";
-        admBtn.style.padding = "10px";
-        admBtn.textContent = "⚙️ Open Admin Panel";
+        admBtn.className = "btn active"; admBtn.style.width = "100%"; admBtn.style.marginTop = "12px"; admBtn.style.padding = "10px";
+        admBtn.textContent = "⚙️ Open Admin Panel & Broadcast";
         admBtn.addEventListener("click", openAdminModal);
         card.appendChild(admBtn);
       } else if (!access.isPremium && typeof access.freeLimit === "number") {
-        const used = access.usedToday || 0;
-        const lim = access.freeLimit;
-        const adsCnt = getAdsPerVideoCount(access.adsPerVideo);
+        const used = access.usedToday || 0, lim = access.freeLimit, adsCnt = getAdsPerVideoCount(access.adsPerVideo);
         const pct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 100;
-        const uBox = document.createElement("div");
-        uBox.className = "usage-box";
-        uBox.innerHTML =
-          '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' +
-          used +
-          " / " +
-          lim +
-          '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' +
-          pct +
-          '%"></div></div><div class="usage-sub">After ' +
-          lim +
-          " free no-ad videos, watch " +
-          adsCnt +
-          " ad" +
-          (adsCnt > 1 ? "s" : "") +
-          " per video for unlimited access — or buy Premium below for 100% Ad-Free! (Resets 12:00 AM IST • " +
-          (access.dateIst || "IST") +
-          ")</div>";
+        const uBox = document.createElement("div"); uBox.className = "usage-box";
+        uBox.innerHTML = '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' + used + " / " + lim + '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' + pct + '%"></div></div><div class="usage-sub">After ' + lim + " free no-ad videos, watch " + adsCnt + " ad" + (adsCnt > 1 ? "s" : "") + " per video — or buy Premium below! (Resets 12:00 AM IST)</div>";
         card.appendChild(uBox);
       }
 
       if (!user || !user.id) {
         const openTgBtn = document.createElement("a");
-        openTgBtn.className = "btn active";
-        openTgBtn.style.display = "inline-block";
-        openTgBtn.style.marginTop = "14px";
-        openTgBtn.style.textDecoration = "none";
-        openTgBtn.href = TG_MINIAPP_DIRECT;
-        openTgBtn.target = "_blank";
-        openTgBtn.rel = "noopener noreferrer";
+        openTgBtn.className = "btn active"; openTgBtn.style.display = "inline-block"; openTgBtn.style.marginTop = "14px"; openTgBtn.style.textDecoration = "none";
+        openTgBtn.href = TG_MINIAPP_DIRECT; openTgBtn.target = "_blank"; openTgBtn.rel = "noopener noreferrer";
         openTgBtn.textContent = "Open in Telegram Mini App";
         card.appendChild(openTgBtn);
       }
@@ -1480,7 +1474,7 @@ function startAccessGate() {
       meView.appendChild(renderPlansAndQrHtml(access, plans));
     }
 
-    /* ---------------- SORT TABS & CATEGORY DRAWER ---------------- */
+    /* ---------------- QUICK CATEGORIES + TABS + DRAWER ---------------- */
 
     TOP_TABS.forEach((tab) => {
       const btn = document.createElement("button");
@@ -1488,6 +1482,7 @@ function startAccessGate() {
       btn.textContent = tab.name;
       btn.dataset.tab = tab.id;
       btn.addEventListener("click", () => {
+        showingSavedOnly = false;
         activeTab = tab.id;
         updateActiveButtons();
         loadContent(false);
@@ -1495,61 +1490,72 @@ function startAccessGate() {
       topTabsEl.appendChild(btn);
     });
 
+    function renderQuickCategories() {
+      quickCatsStrip.innerHTML = "";
+      const savedCount = getSavedList().length;
+
+      const allChip = document.createElement("button");
+      allChip.className = "qcat-chip" + (!activeCatId && !showingSavedOnly ? " active" : "");
+      allChip.textContent = "🔥 All";
+      allChip.addEventListener("click", () => { showingSavedOnly = false; selectCategory(""); });
+      quickCatsStrip.appendChild(allChip);
+
+      const savedChip = document.createElement("button");
+      savedChip.className = "qcat-chip" + (showingSavedOnly ? " active" : "");
+      savedChip.textContent = "🔖 Saved (" + savedCount + ")";
+      savedChip.addEventListener("click", () => {
+        showingSavedOnly = true;
+        activeCatId = "";
+        updateActiveButtons();
+        renderSavedFeed();
+      });
+      quickCatsStrip.appendChild(savedChip);
+
+      const featuredIds = ["bhabhi", "desi-sex-mms", "with-hindi-audio", "indian-sex-mms", "village-gaon", "uncut-webseries", "married-couple", "girl-friend-boyfriend"];
+      featuredIds.forEach((cid) => {
+        const catObj = CATEGORIES.find((c) => c.id === cid);
+        if (!catObj) return;
+        const chip = document.createElement("button");
+        chip.className = "qcat-chip" + (!showingSavedOnly && activeCatId === catObj.id ? " active" : "");
+        chip.textContent = catObj.name;
+        chip.addEventListener("click", () => { showingSavedOnly = false; selectCategory(catObj.id); });
+        quickCatsStrip.appendChild(chip);
+      });
+
+      const moreChip = document.createElement("button");
+      moreChip.className = "qcat-chip";
+      moreChip.textContent = "📂 More (" + CATEGORIES.length + ") ›";
+      moreChip.addEventListener("click", openCatDrawer);
+      quickCatsStrip.appendChild(moreChip);
+    }
+
     function buildCategoryItem(id, name) {
       const btn = document.createElement("button");
-      btn.className = "cat-item" + (activeCatId === id ? " active" : "");
+      btn.className = "cat-item" + (!showingSavedOnly && activeCatId === id ? " active" : "");
       btn.dataset.cat = id;
-
-      const left = document.createElement("span");
-      left.className = "cat-item-left";
-      const dot = document.createElement("span");
-      dot.className = "cat-item-dot";
-      const label = document.createElement("span");
-      label.className = "cat-item-name";
-      label.textContent = name;
-      left.appendChild(dot);
+      const left = document.createElement("span"); left.className = "cat-item-left";
+      left.innerHTML = '<span class="cat-item-dot"></span>';
+      const label = document.createElement("span"); label.className = "cat-item-name"; label.textContent = name;
       left.appendChild(label);
-
-      const arrow = document.createElement("span");
-      arrow.className = "cat-item-arrow";
-      arrow.textContent = "›";
-
-      btn.appendChild(left);
-      btn.appendChild(arrow);
-      btn.addEventListener("click", () => {
-        selectCategory(id);
-        closeCatDrawer();
-      });
+      const arrow = document.createElement("span"); arrow.textContent = "›";
+      btn.appendChild(left); btn.appendChild(arrow);
+      btn.addEventListener("click", () => { showingSavedOnly = false; selectCategory(id); closeCatDrawer(); });
       return btn;
     }
 
     function renderCategoryList(filterText = "") {
       catGrid.innerHTML = "";
       const q = filterText.trim().toLowerCase();
-
-      if (!q || "home all videos".includes(q)) {
-        catGrid.appendChild(buildCategoryItem("", "Home • All Videos"));
-      }
-
+      if (!q || "home all videos".includes(q)) catGrid.appendChild(buildCategoryItem("", "Home • All Videos"));
       let count = 0;
       CATEGORIES.forEach((cat) => {
-        if (!q || cat.name.toLowerCase().includes(q)) {
-          catGrid.appendChild(buildCategoryItem(cat.id, cat.name));
-          count++;
-        }
+        if (!q || cat.name.toLowerCase().includes(q)) { catGrid.appendChild(buildCategoryItem(cat.id, cat.name)); count++; }
       });
-
       if (count === 0 && q && !"home all videos".includes(q)) {
-        const empty = document.createElement("div");
-        empty.className = "cat-empty";
-        empty.textContent = "No matching category found";
-        catGrid.appendChild(empty);
+        catGrid.innerHTML = '<div class="cat-empty">No matching category found</div>';
       }
     }
-
-    catFilterInput.addEventListener("input", () => {
-      renderCategoryList(catFilterInput.value);
-    });
+    catFilterInput.addEventListener("input", () => renderCategoryList(catFilterInput.value));
 
     function selectCategory(catId) {
       activeCatId = catId;
@@ -1557,10 +1563,8 @@ function startAccessGate() {
         activeNav = "home";
         document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === "home"));
         document.body.classList.remove("shorts-mode");
-        toolbar.classList.remove("hidden");
-        feedSection.classList.remove("hidden");
-        shortsView.classList.remove("active");
-        meView.classList.remove("active");
+        toolbar.classList.remove("hidden"); feedSection.classList.remove("hidden");
+        shortsView.classList.remove("active"); meView.classList.remove("active");
         pauseAllShorts();
       }
       updateActiveButtons();
@@ -1568,23 +1572,22 @@ function startAccessGate() {
     }
 
     function updateActiveButtons() {
-      document.querySelectorAll("[data-tab]").forEach((b) => {
-        b.classList.toggle("active", b.dataset.tab === activeTab);
-      });
-      document.querySelectorAll("[data-cat]").forEach((b) => {
-        b.classList.toggle("active", b.dataset.cat === activeCatId);
-      });
+      document.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", !showingSavedOnly && b.dataset.tab === activeTab));
+      document.querySelectorAll("[data-cat]").forEach((b) => b.classList.toggle("active", !showingSavedOnly && b.dataset.cat === activeCatId));
       const activeCatObj = CATEGORIES.find((c) => c.id === activeCatId);
       menuBtn.classList.toggle("has-cat", Boolean(activeCatObj));
       menuBtnLabel.textContent = activeCatObj ? activeCatObj.name : "Categories";
+      renderQuickCategories();
     }
 
     renderCategoryList();
     updateActiveButtons();
 
-    /* ---------------- GRID FEED & FAST CINEMA PLAYER ---------------- */
+    /* ---------------- HERO SPOTLIGHT, GRID FEED & PLAYER ---------------- */
 
     function showSkeletons(count = 12) {
+      heroSpotlight.classList.remove("show");
+      heroSpotlight.innerHTML = "";
       grid.innerHTML = "";
       for (let i = 0; i < count; i++) {
         const sk = document.createElement("div");
@@ -1596,18 +1599,100 @@ function startAccessGate() {
 
     function formatDuration(sec) {
       if (!sec || sec <= 0) return "";
-      const m = Math.floor(sec / 60);
-      const s = sec % 60;
+      const m = Math.floor(sec / 60), s = sec % 60;
       return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    }
+
+    function renderHeroSpotlight(item) {
+      heroSpotlight.innerHTML = "";
+      if (!item || activeNav !== "home" || activeCatId || showingSavedOnly || searchInput.value.trim()) {
+        heroSpotlight.classList.remove("show");
+        return;
+      }
+
+      const card = document.createElement("div");
+      card.className = "hero-card";
+      card.addEventListener("click", () => openItem(item));
+
+      if (item.thumbPath) {
+        const bg = document.createElement("img");
+        bg.className = "hero-bg";
+        bg.src = item.thumbPath;
+        bg.alt = item.title;
+        bg.draggable = false;
+        card.appendChild(bg);
+      }
+
+      const scrim = document.createElement("div"); scrim.className = "hero-scrim";
+      const content = document.createElement("div"); content.className = "hero-content";
+
+      const badges = document.createElement("div"); badges.className = "hero-badges";
+      const b1 = document.createElement("span"); b1.className = "hero-badge"; b1.textContent = "🔥 FEATURED • HD";
+      badges.appendChild(b1);
+      const dur = formatDuration(item.duration);
+      if (dur) {
+        const b2 = document.createElement("span"); b2.className = "hero-dur"; b2.textContent = "⏱ " + dur;
+        badges.appendChild(b2);
+      }
+
+      const title = document.createElement("div"); title.className = "hero-title"; title.textContent = item.title;
+      const acts = document.createElement("div"); acts.className = "hero-actions";
+
+      const playBtn = document.createElement("button");
+      playBtn.className = "btn active hero-play-btn";
+      playBtn.textContent = "▶ Watch Now";
+      playBtn.addEventListener("click", (e) => { e.stopPropagation(); openItem(item); });
+
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "btn";
+      saveBtn.textContent = isItemSaved(item) ? "🔖 Saved" : "🔖 Save";
+      saveBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const nowSaved = toggleSaveItem(item);
+        saveBtn.textContent = nowSaved ? "🔖 Saved" : "🔖 Save";
+      });
+
+      const shareBtn = document.createElement("button");
+      shareBtn.className = "btn";
+      shareBtn.textContent = "🔗 Share";
+      shareBtn.addEventListener("click", (e) => { e.stopPropagation(); sharePost(item); });
+
+      acts.appendChild(playBtn); acts.appendChild(saveBtn); acts.appendChild(shareBtn);
+      content.appendChild(badges); content.appendChild(title); content.appendChild(acts);
+      card.appendChild(scrim); card.appendChild(content);
+      heroSpotlight.appendChild(card);
+      heroSpotlight.classList.add("show");
+    }
+
+    function renderUpNextInPlayer(currentItem) {
+      playerUpNext.innerHTML = "";
+      const pool = loadedItems.filter((x) => itemIdentity(x) !== itemIdentity(currentItem)).slice(0, 8);
+      if (!pool.length) return;
+      const hd = document.createElement("div");
+      hd.className = "upnext-heading";
+      hd.textContent = "🔥 Up Next";
+      const row = document.createElement("div");
+      row.className = "upnext-row";
+      pool.forEach((it) => {
+        const c = document.createElement("div");
+        c.className = "upnext-card";
+        c.addEventListener("click", () => openItem(it));
+        if (it.thumbPath) {
+          const im = document.createElement("img"); im.src = it.thumbPath; im.loading = "lazy"; im.alt = it.title; c.appendChild(im);
+        }
+        const t = document.createElement("div"); t.className = "upnext-title"; t.textContent = it.title;
+        c.appendChild(t);
+        row.appendChild(c);
+      });
+      playerUpNext.appendChild(hd);
+      playerUpNext.appendChild(row);
     }
 
     function tryPlayModalVideo() {
       videoPlayer.muted = false;
       videoPlayer.play().catch(() => {
         videoPlayer.muted = true;
-        videoPlayer.play().then(() => {
-          showToast("🔊 Tap video to unmute");
-        }).catch(() => {});
+        videoPlayer.play().then(() => showToast("🔊 Tap video to unmute")).catch(() => {});
       });
     }
 
@@ -1617,10 +1702,7 @@ function startAccessGate() {
       bufferingOverlay.classList.add("show");
       const refreshed = await refreshItemStream(item);
       if (refreshed && currentPlayingItem === item) {
-        attachVideoSource(videoPlayer, item, () => {
-          bufferingOverlay.classList.remove("show");
-          showToast("⚠️ Video stream unavailable");
-        });
+        attachVideoSource(videoPlayer, item, () => { bufferingOverlay.classList.remove("show"); showToast("⚠️ Video stream unavailable"); });
         tryPlayModalVideo();
       } else {
         bufferingOverlay.classList.remove("show");
@@ -1630,8 +1712,11 @@ function startAccessGate() {
 
     function playInModal(item) {
       currentPlayingItem = item;
+      pushRecentItem(item);
+      updatePlayerSaveBtn();
       modalTitle.textContent = item.title;
       modalDesc.textContent = item.desc || "";
+      renderUpNextInPlayer(item);
       playerPoster.src = item.thumbPath || "";
       playerPoster.classList.remove("hidden");
       bufferingOverlay.classList.add("show");
@@ -1647,112 +1732,46 @@ function startAccessGate() {
       tryPlayModalVideo();
     }
 
+    playerSaveBtn.addEventListener("click", () => {
+      if (currentPlayingItem) toggleSaveItem(currentPlayingItem);
+    });
+
     videoPlayer.addEventListener("waiting", () => bufferingOverlay.classList.add("show"));
-    videoPlayer.addEventListener("canplay", () => {
-      playerPoster.classList.add("hidden");
-      bufferingOverlay.classList.remove("show");
-    });
-    videoPlayer.addEventListener("loadeddata", () => {
-      playerPoster.classList.add("hidden");
-      bufferingOverlay.classList.remove("show");
-    });
-    videoPlayer.addEventListener("playing", () => {
-      playerPoster.classList.add("hidden");
-      bufferingOverlay.classList.remove("show");
-    });
+    videoPlayer.addEventListener("canplay", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
+    videoPlayer.addEventListener("loadeddata", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
+    videoPlayer.addEventListener("playing", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
     videoPlayer.addEventListener("error", () => {
       if (!videoPlayer.getAttribute("src") && !videoPlayer._hls) return;
       handleModalVideoFatalError();
     });
 
-    // Play / Pause
     if (playPauseBtn) {
       playPauseBtn.addEventListener("click", () => {
-        if (videoPlayer.paused) {
-          videoPlayer.play().catch(() => showToast("Unable to play video"));
-        } else {
-          videoPlayer.pause();
-        }
+        if (videoPlayer.paused) videoPlayer.play().catch(() => showToast("Unable to play video"));
+        else videoPlayer.pause();
       });
-
-      videoPlayer.addEventListener("play", () => {
-        playPauseBtn.textContent = "⏸ Pause";
-      });
-
-      videoPlayer.addEventListener("pause", () => {
-        playPauseBtn.textContent = "▶ Play";
-      });
+      videoPlayer.addEventListener("play", () => { playPauseBtn.textContent = "⏸ Pause"; });
+      videoPlayer.addEventListener("pause", () => { playPauseBtn.textContent = "▶ Play"; });
     }
-
-    // 10 Second Backward
-    if (skipBackBtn) {
-      skipBackBtn.addEventListener("click", () => {
-        videoPlayer.currentTime = Math.max(0, videoPlayer.currentTime - 10);
-      });
-    }
-
-    // 10 Second Forward
-    if (skipForwardBtn) {
-      skipForwardBtn.addEventListener("click", () => {
-        if (Number.isFinite(videoPlayer.duration)) {
-          videoPlayer.currentTime = Math.min(
-            videoPlayer.duration,
-            videoPlayer.currentTime + 10
-          );
-        }
-      });
-    }
-
-    // Playback Speed
-    if (playbackSpeed) {
-      playbackSpeed.addEventListener("change", () => {
-        videoPlayer.playbackRate = Number(playbackSpeed.value) || 1;
-      });
-    }
-
-    // Picture in Picture
+    if (skipBackBtn) skipBackBtn.addEventListener("click", () => { videoPlayer.currentTime = Math.max(0, videoPlayer.currentTime - 10); });
+    if (skipForwardBtn) skipForwardBtn.addEventListener("click", () => { if (Number.isFinite(videoPlayer.duration)) videoPlayer.currentTime = Math.min(videoPlayer.duration, videoPlayer.currentTime + 10); });
+    if (playbackSpeed) playbackSpeed.addEventListener("change", () => { videoPlayer.playbackRate = Number(playbackSpeed.value) || 1; });
     if (pipBtn) {
       pipBtn.addEventListener("click", async () => {
         try {
-          if (!document.pictureInPictureEnabled) {
-            showToast("PiP is not supported");
-            return;
-          }
-
-          if (document.pictureInPictureElement) {
-            await document.exitPictureInPicture();
-          } else {
-            await videoPlayer.requestPictureInPicture();
-          }
-        } catch {
-          showToast("PiP is unavailable");
-        }
+          if (!document.pictureInPictureEnabled) { showToast("PiP is not supported"); return; }
+          if (document.pictureInPictureElement) await document.exitPictureInPicture();
+          else await videoPlayer.requestPictureInPicture();
+        } catch { showToast("PiP is unavailable"); }
       });
     }
 
     function setPseudoFullscreen(enable) {
       isPseudoFullscreen = Boolean(enable);
-      if (modal) {
-        modal.classList.toggle("pseudo-fs", isPseudoFullscreen);
-        modal.style.position = isPseudoFullscreen ? "fixed" : "";
-        modal.style.inset = isPseudoFullscreen ? "0" : "";
-        modal.style.width = isPseudoFullscreen ? "100vw" : "";
-        modal.style.height = isPseudoFullscreen ? "100vh" : "";
-        modal.style.maxWidth = isPseudoFullscreen ? "none" : "";
-        modal.style.maxHeight = isPseudoFullscreen ? "none" : "";
-        modal.style.zIndex = isPseudoFullscreen ? "9999999" : "";
-        modal.style.background = isPseudoFullscreen ? "#000" : "";
-        modal.style.borderRadius = isPseudoFullscreen ? "0" : "";
-      }
-      if (videoPlayer) {
-        videoPlayer.style.width = isPseudoFullscreen ? "100%" : "";
-        videoPlayer.style.height = isPseudoFullscreen ? "100%" : "";
-        videoPlayer.style.objectFit = isPseudoFullscreen ? "contain" : "";
-      }
+      modal.classList.toggle("pseudo-fs", isPseudoFullscreen);
       document.body.classList.toggle("video-fs-active", isPseudoFullscreen);
     }
 
-    // Fullscreen Button - Video Only (with Telegram WebView fallback)
     if (fsBtn) {
       fsBtn.addEventListener("click", async () => {
         try {
@@ -1763,49 +1782,27 @@ function startAccessGate() {
             setPseudoFullscreen(false);
             return;
           }
-
-          if (isPseudoFullscreen) {
-            setPseudoFullscreen(false);
-            return;
-          }
-
-          if (typeof videoPlayer.webkitEnterFullscreen === "function") {
-            videoPlayer.webkitEnterFullscreen();
-            return;
-          }
-
+          if (isPseudoFullscreen) { setPseudoFullscreen(false); return; }
+          if (typeof videoPlayer.webkitEnterFullscreen === "function") { videoPlayer.webkitEnterFullscreen(); return; }
           const target = videoPlayer.parentElement || videoPlayer;
-          if (typeof target.requestFullscreen === "function") {
-            await target.requestFullscreen();
-            return;
-          }
-
+          if (typeof target.requestFullscreen === "function") { await target.requestFullscreen(); return; }
           setPseudoFullscreen(true);
-        } catch {
-          setPseudoFullscreen(!isPseudoFullscreen);
-        }
+        } catch { setPseudoFullscreen(!isPseudoFullscreen); }
       });
     }
 
     async function openItem(item) {
-      if (item.playPath) {
-        playInModal(item);
-        return;
-      }
-
+      if (item.playPath) { playInModal(item); return; }
       const needsAdNow = willNeedAdBeforeWatch();
       let res;
-
       if (needsAdNow) {
-        const [, unlockRes] = await Promise.all([
-          showAdsgramSequence(getAdsPerVideoCount()),
-          unlockVideoForWatch(item),
-        ]);
+        const [, unlockRes] = await Promise.all([showAdsgramSequence(getAdsPerVideoCount()), unlockVideoForWatch(item)]);
         res = unlockRes;
       } else {
         currentPlayingItem = item;
         modalTitle.textContent = item.title;
         modalDesc.textContent = "";
+        playerUpNext.innerHTML = "";
         playerPoster.src = item.thumbPath || "";
         playerPoster.classList.remove("hidden");
         cleanupVideoElement(videoPlayer);
@@ -1814,22 +1811,16 @@ function startAccessGate() {
         bufferingOverlay.classList.add("show");
         modal.classList.add("open");
         document.body.style.overflow = "hidden";
-
         res = await unlockVideoForWatch(item);
         if (currentPlayingItem !== item) return;
-
         if (res && res.allowed && res.showAd) {
           modal.classList.remove("open");
           bufferingOverlay.classList.remove("show");
           await showAdsgramSequence(getAdsPerVideoCount(res.adsPerVideo));
         }
       }
-
-      if (res && res.allowed && item.playPath) {
-        playInModal(item);
-      } else {
-        closePlayer();
-      }
+      if (res && res.allowed && item.playPath) playInModal(item);
+      else closePlayer();
     }
 
     function closePlayer() {
@@ -1843,142 +1834,131 @@ function startAccessGate() {
       videoPlayer.removeAttribute("src");
       videoPlayer.load();
       currentPlayingItem = null;
-      if (!catDrawer.classList.contains("open") && activeNav !== "shorts") {
-        document.body.style.overflow = "";
-      }
-      try {
-        if (window.location.pathname.startsWith("/v/")) {
-          history.replaceState(null, "", "/");
-        }
-      } catch {}
+      if (!catDrawer.classList.contains("open") && activeNav !== "shorts") document.body.style.overflow = "";
+      try { if (window.location.pathname.startsWith("/v/")) history.replaceState(null, "", "/"); } catch {}
     }
 
-    shareModalBtn.addEventListener("click", () => {
-      if (currentPlayingItem) sharePost(currentPlayingItem);
-    });
+    shareModalBtn.addEventListener("click", () => { if (currentPlayingItem) sharePost(currentPlayingItem); });
 
     function createCard(item) {
       const card = document.createElement("article");
       card.className = "card";
-
       const thumbWrap = document.createElement("div");
       thumbWrap.className = "thumb-wrap";
       thumbWrap.addEventListener("click", () => openItem(item));
 
       if (item.thumbPath) {
         const img = document.createElement("img");
-        img.loading = "lazy";
-        img.decoding = "async";
-        img.draggable = false;
-        img.alt = item.title;
-        img.src = item.thumbPath;
+        img.loading = "lazy"; img.decoding = "async"; img.draggable = false; img.alt = item.title; img.src = item.thumbPath;
         thumbWrap.appendChild(img);
       }
-
-      const playCircle = document.createElement("div");
-      playCircle.className = "play-circle";
-      playCircle.textContent = "▶";
-      thumbWrap.appendChild(playCircle);
+      const scrim = document.createElement("div"); scrim.className = "thumb-scrim"; thumbWrap.appendChild(scrim);
+      const hd = document.createElement("span"); hd.className = "hd-badge"; hd.textContent = item.isHls ? "HD • HLS" : "HD"; thumbWrap.appendChild(hd);
+      const playCircle = document.createElement("div"); playCircle.className = "play-circle"; playCircle.textContent = "▶"; thumbWrap.appendChild(playCircle);
 
       const durText = formatDuration(item.duration);
       if (durText) {
-        const dur = document.createElement("span");
-        dur.className = "duration";
-        dur.textContent = durText;
-        thumbWrap.appendChild(dur);
+        const dur = document.createElement("span"); dur.className = "duration"; dur.textContent = durText; thumbWrap.appendChild(dur);
       }
 
-      const body = document.createElement("div");
-      body.className = "card-body";
-
-      const title = document.createElement("div");
-      title.className = "card-title";
-      title.textContent = item.title;
+      const body = document.createElement("div"); body.className = "card-body";
+      const title = document.createElement("div"); title.className = "card-title"; title.textContent = item.title;
       title.addEventListener("click", () => openItem(item));
 
-      const metaRow = document.createElement("div");
-      metaRow.className = "card-meta-row";
-
-      const meta = document.createElement("span");
-      meta.className = "card-meta";
+      const metaRow = document.createElement("div"); metaRow.className = "card-meta-row";
+      const meta = document.createElement("span"); meta.className = "card-meta";
       meta.textContent = item.date ? new Date(item.date).toLocaleDateString() : "HD Video";
+
+      const acts = document.createElement("div"); acts.className = "card-actions";
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "share-mini" + (isItemSaved(item) ? " saved" : "");
+      saveBtn.textContent = isItemSaved(item) ? "🔖" : "🔖 Save";
+      saveBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const saved = toggleSaveItem(item);
+        saveBtn.classList.toggle("saved", saved);
+        saveBtn.textContent = saved ? "🔖" : "🔖 Save";
+      });
 
       const shareBtn = document.createElement("button");
       shareBtn.className = "share-mini";
       shareBtn.textContent = "🔗 Share";
-      shareBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        sharePost(item);
-      });
+      shareBtn.addEventListener("click", (e) => { e.stopPropagation(); sharePost(item); });
 
-      metaRow.appendChild(meta);
-      metaRow.appendChild(shareBtn);
-
-      body.appendChild(title);
-      body.appendChild(metaRow);
-      card.appendChild(thumbWrap);
-      card.appendChild(body);
+      acts.appendChild(saveBtn); acts.appendChild(shareBtn);
+      metaRow.appendChild(meta); metaRow.appendChild(acts);
+      body.appendChild(title); body.appendChild(metaRow);
+      card.appendChild(thumbWrap); card.appendChild(body);
       return card;
     }
 
+    function renderSavedFeed() {
+      const saved = getSavedList();
+      heroSpotlight.classList.remove("show");
+      heroSpotlight.innerHTML = "";
+      recentStripWrap.classList.remove("show");
+      grid.innerHTML = "";
+      moreBtn.style.display = "none";
+      pageTitle.textContent = "🔖 Saved Favorites";
+      statusText.textContent = saved.length + " saved";
+      if (!saved.length) {
+        grid.innerHTML = '<div class="plan-desc" style="grid-column:1/-1;text-align:center;padding:30px 12px;">No saved videos yet. Tap 🔖 Save on any video!</div>';
+        return;
+      }
+      saved.forEach((it) => grid.appendChild(createCard(it)));
+    }
+
     function renderItems(items, categoryName, append) {
+      showingSavedOnly = false;
+      moreBtn.style.display = "inline-block";
       if (!append) grid.innerHTML = "";
-      items.forEach((item) => {
-        loadedItems.push(item);
-        grid.appendChild(createCard(item));
-      });
-      const heading =
-        activeNav === "trending"
-          ? "Trending • Latest Videos"
-          : categoryName || (TOP_TABS.find((t) => t.id === activeTab)?.name || "Trending") + " Videos";
+
+      let gridItems = items;
+      if (!append && activeNav === "home" && !activeCatId && !searchInput.value.trim() && items.length > 1) {
+        renderHeroSpotlight(items[0]);
+        gridItems = items.slice(1);
+      } else if (!append) {
+        heroSpotlight.classList.remove("show");
+        heroSpotlight.innerHTML = "";
+      }
+
+      items.forEach((it) => loadedItems.push(it));
+      gridItems.forEach((it) => grid.appendChild(createCard(it)));
+      renderRecentStrip();
+
+      const heading = activeNav === "trending" ? "Trending • Latest Videos" : categoryName || (TOP_TABS.find((t) => t.id === activeTab)?.name || "Trending") + " Videos";
       pageTitle.textContent = heading;
       statusText.textContent = loadedItems.length + " videos";
     }
 
     async function loadContent(append = false, retryAttempt = 0) {
+      if (showingSavedOnly) { renderSavedFeed(); return; }
       if (!append && retryAttempt === 0) {
         loadedItems = [];
         showSkeletons(12);
         statusText.textContent = "Loading...";
       }
-
       const q = encodeURIComponent(searchInput.value.trim());
-      const apiUrl =
-        "/api/videos?tab=" +
-        encodeURIComponent(activeTab) +
-        "&cat=" +
-        encodeURIComponent(activeCatId) +
-        "&q=" +
-        q +
-        "&limit=24&_t=" +
-        Date.now();
-
+      const apiUrl = "/api/videos?tab=" + encodeURIComponent(activeTab) + "&cat=" + encodeURIComponent(activeCatId) + "&q=" + q + "&limit=24&_t=" + Date.now();
       try {
         const res = await fetch(apiUrl, { headers: tgHeaders() });
         if (!res.ok) throw new Error("retry");
         const data = await res.json();
         const items = data.items || [];
-
-        if (!items.length && retryAttempt < 2) {
-          setTimeout(() => loadContent(append, retryAttempt + 1), 400);
-          return;
-        }
-
+        if (!items.length && retryAttempt < 2) { setTimeout(() => loadContent(append, retryAttempt + 1), 400); return; }
         renderItems(items, data.category, append);
       } catch {
-        if (retryAttempt < 2) {
-          setTimeout(() => loadContent(append, retryAttempt + 1), 500);
-        } else if (!append) {
-          grid.innerHTML = "";
-          statusText.textContent = "Updating feed...";
-        }
+        if (retryAttempt < 2) setTimeout(() => loadContent(append, retryAttempt + 1), 500);
+        else if (!append) { grid.innerHTML = ""; statusText.textContent = "Updating feed..."; }
       }
     }
 
     homeBtn.addEventListener("click", () => {
+      showingSavedOnly = false;
       activeTab = "random";
       activeCatId = "";
       searchInput.value = "";
+      searchClearBtn.classList.remove("show");
       catFilterInput.value = "";
       renderCategoryList();
       updateActiveButtons();
@@ -1990,42 +1970,37 @@ function startAccessGate() {
     moreBtn.addEventListener("click", () => loadContent(true));
 
     searchInput.addEventListener("input", () => {
+      showingSavedOnly = false;
+      searchClearBtn.classList.toggle("show", Boolean(searchInput.value.trim()));
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => loadContent(false), 320);
     });
 
-    backModal.addEventListener("click", closePlayer);
-    modal.addEventListener("click", (e) => {
-      if (e.target === modal) closePlayer();
+    searchClearBtn.addEventListener("click", () => {
+      searchInput.value = "";
+      searchClearBtn.classList.remove("show");
+      loadContent(false);
     });
+
+    backModal.addEventListener("click", closePlayer);
+    modal.addEventListener("click", (e) => { if (e.target === modal) closePlayer(); });
 
     function startExistingApp() {
       const meReadyPromise = fetchMeState();
-
       if (INITIAL_DATA && INITIAL_DATA.items && INITIAL_DATA.items.length) {
         renderItems(INITIAL_DATA.items, INITIAL_DATA.category, false);
       } else {
         loadContent(false);
       }
-
       if (SHARED_VIDEO) {
         meReadyPromise.finally(() => openItem(SHARED_VIDEO));
       } else {
-        const startParam = tgApp && tgApp.initDataUnsafe
-          ? tgApp.initDataUnsafe.start_param
-          : "";
-
+        const startParam = tgApp && tgApp.initDataUnsafe ? tgApp.initDataUnsafe.start_param : "";
         if (startParam) {
           Promise.all([
             meReadyPromise,
-            fetch("/api/start?p=" + encodeURIComponent(startParam), {
-              headers: tgHeaders()
-            }).then((r) => r.json()),
-          ])
-            .then(([, d]) => {
-              if (d && d.item) openItem(d.item);
-            })
-            .catch(() => {});
+            fetch("/api/start?p=" + encodeURIComponent(startParam), { headers: tgHeaders() }).then((r) => r.json()),
+          ]).then(([, d]) => { if (d && d.item) openItem(d.item); }).catch(() => {});
         }
       }
     }
