@@ -286,32 +286,39 @@ async function getUserAccessState(db, reqUser, env) {
   if (db) {
     try {
       await ensureSchema(db);
+      const queries = [
+        db
+          .prepare(`SELECT COUNT(*) AS cnt FROM watched_videos WHERE user_key = ? AND date_ist = ?`)
+          .bind(reqUser.userKey, dateIst)
+          .first(),
+      ];
       if (reqUser.tgUserId) {
-        premiumRow = await db
-          .prepare(`SELECT user_id, plan_label, granted_at, expires_at FROM premium_users WHERE user_id = ? LIMIT 1`)
-          .bind(reqUser.tgUserId)
-          .first();
-
-        const rewardRow = await db
-          .prepare(`SELECT bonus_credits, total_shares FROM share_rewards WHERE user_id = ? LIMIT 1`)
-          .bind(reqUser.tgUserId)
-          .first();
-        shareCredits = Math.max(0, Number(rewardRow?.bonus_credits || 0));
-        totalShares = Math.max(0, Number(rewardRow?.total_shares || 0));
+        queries.push(
+          db
+            .prepare(`SELECT user_id, plan_label, granted_at, expires_at FROM premium_users WHERE user_id = ? LIMIT 1`)
+            .bind(reqUser.tgUserId)
+            .first(),
+          db
+            .prepare(`SELECT bonus_credits, total_shares FROM share_rewards WHERE user_id = ? LIMIT 1`)
+            .bind(reqUser.tgUserId)
+            .first()
+        );
       }
-      const usageRow = await db
-        .prepare(`SELECT COUNT(*) AS cnt FROM watched_videos WHERE user_key = ? AND date_ist = ?`)
-        .bind(reqUser.userKey, dateIst)
-        .first();
+      const [usageRow, pRow, rewardRow] = await Promise.all(queries);
       usedToday = Number(usageRow?.cnt || 0);
+      premiumRow = pRow || null;
+      shareCredits = Math.max(0, Number(rewardRow?.bonus_credits || 0));
+      totalShares = Math.max(0, Number(rewardRow?.total_shares || 0));
     } catch {}
   }
 
   let refCode = "";
   let shareTag = "";
   if (reqUser.tgUserId && /^\d+$/.test(reqUser.tgUserId)) {
-    const refSig = await shortHashHex(`ref:${reqUser.tgUserId}:${env.APP_SECRET || ""}`, 8);
-    const uSig = await shortHashHex(`u:${reqUser.tgUserId}:${env.APP_SECRET || ""}`, 6);
+    const [refSig, uSig] = await Promise.all([
+      shortHashHex(`ref:${reqUser.tgUserId}:${env.APP_SECRET || ""}`, 8),
+      shortHashHex(`u:${reqUser.tgUserId}:${env.APP_SECRET || ""}`, 6),
+    ]);
     refCode = `ref_${reqUser.tgUserId}_${refSig}`;
     shareTag = `u${reqUser.tgUserId}_${uSig}`;
   }
@@ -388,7 +395,7 @@ async function handleChannelCheck(request, env) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: "@indianbackupbot", user_id: user.id }),
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(6000),
       }
     );
 
@@ -432,8 +439,10 @@ async function handleApiMe(request, env) {
       false
     );
   }
-  const access = await getUserAccessState(env.DB, reqUser, env);
-  const plans = await getPlans(env.DB);
+  const [access, plans] = await Promise.all([
+    getUserAccessState(env.DB, reqUser, env),
+    getPlans(env.DB),
+  ]);
   return jsonResponse({ access, plans }, 200, { "Cache-Control": "no-store" });
 }
 
@@ -452,65 +461,8 @@ async function handleApiWatch(request, env) {
 
   const reqUser = await resolveRequestUser(request, env);
   const access = await getUserAccessState(env.DB, reqUser, env);
-  const canBypass = access.isAdmin || access.isPremium;
-  const mediaKey = await shortHashHex(payload.loc || payload.mp4 || payload.title || "v", 16);
 
-  let showAd = false;
-  let usedShareCredit = false;
-
-  if (!canBypass && !forceRefresh) {
-    let alreadyWatched = false;
-    if (env.DB) {
-      await ensureSchema(env.DB);
-      const row = await env.DB.prepare(
-        `SELECT 1 FROM watched_videos WHERE user_key = ? AND date_ist = ? AND media_key = ? LIMIT 1`
-      )
-        .bind(reqUser.userKey, access.dateIst, mediaKey)
-        .first();
-      alreadyWatched = Boolean(row);
-    }
-
-    if (!alreadyWatched) {
-      if (access.usedToday < access.freeLimit) {
-        if (env.DB) {
-          await env.DB.prepare(
-            `INSERT OR IGNORE INTO watched_videos (user_key, date_ist, media_key, created_at) VALUES (?, ?, ?, ?)`
-          )
-            .bind(reqUser.userKey, access.dateIst, mediaKey, Date.now())
-            .run();
-        }
-        access.usedToday += 1;
-        showAd = false;
-      } else if (
-        env.DB &&
-        access.shareReward?.enabled &&
-        access.shareReward.credits > 0 &&
-        reqUser.tgUserId
-      ) {
-        const deduct = await env.DB.prepare(
-          `UPDATE share_rewards SET bonus_credits = bonus_credits - 1, updated_at = ? WHERE user_id = ? AND bonus_credits > 0`
-        )
-          .bind(Date.now(), reqUser.tgUserId)
-          .run();
-
-        if (deduct?.meta?.changes > 0) {
-          await env.DB.prepare(
-            `INSERT OR IGNORE INTO watched_videos (user_key, date_ist, media_key, created_at) VALUES (?, ?, ?, ?)`
-          )
-            .bind(reqUser.userKey, access.dateIst, mediaKey, Date.now())
-            .run();
-          access.shareReward.credits = Math.max(0, access.shareReward.credits - 1);
-          usedShareCredit = true;
-          showAd = false;
-        } else {
-          showAd = true;
-        }
-      } else {
-        showAd = true;
-      }
-    }
-  }
-
+  // Step 1: Resolve video stream FIRST so failed streams never waste credits
   let mp4 = forceRefresh ? "" : normalizeVideoUrl(payload.mp4 || "");
   let thumb = payload.thumb || "";
   let title = payload.title || "Video";
@@ -553,15 +505,75 @@ async function handleApiWatch(request, env) {
     return jsonResponse({ allowed: false, error: "Stream unavailable", access }, 200);
   }
 
-  const playPath = `/m/v?k=${encodeURIComponent(
-    await signMediaToken(mp4, "v", env.APP_SECRET, payload.loc || "")
-  )}`;
-  const thumbPath = thumb ? `/m/t?k=${encodeURIComponent(await signMediaToken(thumb, "t", env.APP_SECRET))}` : "";
-  let startParam = "";
-  if (itemId) {
-    const sig8 = await shortHashHex(`${itemId}:${env.APP_SECRET || ""}`, 8);
-    startParam = `vk_${itemId}_${sig8}`;
+  // Step 2: Check / Deduct free quota or share reward credits
+  const canBypass = access.isAdmin || access.isPremium;
+  const mediaKey = await shortHashHex(payload.loc || payload.mp4 || payload.title || "v", 16);
+
+  let showAd = false;
+  let usedShareCredit = false;
+
+  if (!canBypass && !forceRefresh) {
+    let alreadyWatched = false;
+    if (env.DB) {
+      await ensureSchema(env.DB);
+      const row = await env.DB.prepare(
+        `SELECT 1 FROM watched_videos WHERE user_key = ? AND date_ist = ? AND media_key = ? LIMIT 1`
+      )
+        .bind(reqUser.userKey, access.dateIst, mediaKey)
+        .first();
+      alreadyWatched = Boolean(row);
+    }
+
+    if (!alreadyWatched) {
+      if (access.usedToday < access.freeLimit) {
+        if (env.DB) {
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO watched_videos (user_key, date_ist, media_key, created_at) VALUES (?, ?, ?, ?)`
+          )
+            .bind(reqUser.userKey, access.dateIst, mediaKey, Date.now())
+            .run();
+        }
+        access.usedToday += 1;
+        showAd = false;
+      } else if (
+        env.DB &&
+        access.shareReward?.enabled &&
+        access.shareReward.credits > 0 &&
+        reqUser.tgUserId
+      ) {
+        const deduct = await env.DB.prepare(
+          `UPDATE share_rewards SET bonus_credits = bonus_credits - 1, updated_at = ? WHERE user_id = ? AND bonus_credits > 0`
+        )
+          .bind(Date.now(), reqUser.tgUserId)
+          .run();
+
+        if ((deduct?.meta?.changes ?? 0) > 0) {
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO watched_videos (user_key, date_ist, media_key, created_at) VALUES (?, ?, ?, ?)`
+          )
+            .bind(reqUser.userKey, access.dateIst, mediaKey, Date.now())
+            .run();
+          access.shareReward.credits = Math.max(0, access.shareReward.credits - 1);
+          usedShareCredit = true;
+          showAd = false;
+        } else {
+          showAd = true;
+        }
+      } else {
+        showAd = true;
+      }
+    }
   }
+
+  const [playToken, thumbToken, sig8] = await Promise.all([
+    signMediaToken(mp4, "v", env.APP_SECRET, payload.loc || ""),
+    thumb ? signMediaToken(thumb, "t", env.APP_SECRET) : Promise.resolve(""),
+    itemId ? shortHashHex(`${itemId}:${env.APP_SECRET || ""}`, 8) : Promise.resolve(""),
+  ]);
+
+  const playPath = `/m/v?k=${encodeURIComponent(playToken)}`;
+  const thumbPath = thumbToken ? `/m/t?k=${encodeURIComponent(thumbToken)}` : "";
+  const startParam = itemId ? `vk_${itemId}_${sig8}` : "";
 
   return jsonResponse(
     {
@@ -593,22 +605,24 @@ async function handleAdminRoutes(request, url, env) {
   await ensureSchema(env.DB);
 
   if (url.pathname === "/api/admin/overview" && request.method === "GET") {
-    const settings = await getAppSettings(env.DB);
-    const plans = await getPlans(env.DB);
-    const { results: premiumUsers } = await env.DB.prepare(
-      `SELECT user_id, plan_label, granted_by, granted_at, expires_at FROM premium_users ORDER BY granted_at DESC LIMIT 100`
-    ).all();
-    const botStatsRow = await env.DB.prepare(
-      `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN is_blocked = 0 THEN 1 ELSE 0 END), 0) AS active FROM bot_users`
-    )
-      .first()
-      .catch(() => ({ total: 0, active: 0 }));
+    const [settings, plans, premRes, botStatsRow] = await Promise.all([
+      getAppSettings(env.DB),
+      getPlans(env.DB),
+      env.DB.prepare(
+        `SELECT user_id, plan_label, granted_by, granted_at, expires_at FROM premium_users ORDER BY granted_at DESC LIMIT 100`
+      ).all(),
+      env.DB.prepare(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN is_blocked = 0 THEN 1 ELSE 0 END), 0) AS active FROM bot_users`
+      )
+        .first()
+        .catch(() => ({ total: 0, active: 0 })),
+    ]);
 
     return jsonResponse(
       {
         settings,
         plans,
-        premiumUsers: premiumUsers || [],
+        premiumUsers: premRes?.results || [],
         botStats: { total: Number(botStatsRow?.total || 0), active: Number(botStatsRow?.active || 0) },
         istDate: getIstDateStr(),
       },
@@ -998,34 +1012,29 @@ async function signItemsForClient(items, env, ctx = null, canBypassLimit = false
       const cleanMp4 = normalizeVideoUrl(item.mp4 || "");
       const usableMp4 = isLikelyDirectVideo(cleanMp4) ? cleanMp4 : "";
 
-      const thumbPath = item.thumb
-        ? `/m/t?k=${encodeURIComponent(await signMediaToken(item.thumb, "t", secret))}`
-        : "";
+      const [thumbTok, playTok, resolveTok, watchKey] = await Promise.all([
+        item.thumb ? signMediaToken(item.thumb, "t", secret) : Promise.resolve(""),
+        canBypassLimit && usableMp4 ? signMediaToken(usableMp4, "v", secret, item.loc || "") : Promise.resolve(""),
+        canBypassLimit && !usableMp4 && item.loc ? signMediaToken(item.loc, "r", secret) : Promise.resolve(""),
+        signPayload(
+          {
+            t: "w",
+            id: item.id || null,
+            loc: item.loc || "",
+            mp4: usableMp4,
+            thumb: item.thumb || "",
+            title: item.title || "Video",
+            desc: (item.desc || "").slice(0, 180),
+            dur: item.duration || 0,
+            exp: Date.now() + 12 * 60 * 60 * 1000,
+          },
+          secret
+        ),
+      ]);
 
-      const playPath =
-        canBypassLimit && usableMp4
-          ? `/m/v?k=${encodeURIComponent(await signMediaToken(usableMp4, "v", secret, item.loc || ""))}`
-          : "";
-
-      const resolvePath =
-        canBypassLimit && !usableMp4 && item.loc
-          ? `/m/r?k=${encodeURIComponent(await signMediaToken(item.loc, "r", secret))}`
-          : "";
-
-      const watchKey = await signPayload(
-        {
-          t: "w",
-          id: item.id || null,
-          loc: item.loc || "",
-          mp4: usableMp4,
-          thumb: item.thumb || "",
-          title: item.title || "Video",
-          desc: (item.desc || "").slice(0, 180),
-          dur: item.duration || 0,
-          exp: Date.now() + 12 * 60 * 60 * 1000,
-        },
-        secret
-      );
+      const thumbPath = thumbTok ? `/m/t?k=${encodeURIComponent(thumbTok)}` : "";
+      const playPath = playTok ? `/m/v?k=${encodeURIComponent(playTok)}` : "";
+      const resolvePath = resolveTok ? `/m/r?k=${encodeURIComponent(resolveTok)}` : "";
 
       let sharePath = "/";
       let startParam = "";
@@ -1158,7 +1167,7 @@ function extractVideoUrlFromHtml(html, baseUrl = "") {
 
 async function resolveFreshVideoFromLoc(loc, db, meta = {}) {
   try {
-    const html = await fetchTextLimited(loc, 260000, 8000);
+    const html = await fetchTextLimited(loc, 240000, 6500);
     const mp4 = extractVideoUrlFromHtml(html, loc);
     if (!mp4) return null;
 
@@ -1204,8 +1213,10 @@ async function creditShareRewardIfValid(db, sharerId, sharerSig, visitorTgId, en
   if (String(sharerId) === String(visitorTgId)) return false;
 
   try {
-    const expectedU = await shortHashHex(`u:${sharerId}:${env.APP_SECRET || ""}`, 6);
-    const expectedRef = await shortHashHex(`ref:${sharerId}:${env.APP_SECRET || ""}`, 8);
+    const [expectedU, expectedRef] = await Promise.all([
+      shortHashHex(`u:${sharerId}:${env.APP_SECRET || ""}`, 6),
+      shortHashHex(`ref:${sharerId}:${env.APP_SECRET || ""}`, 8),
+    ]);
     if (sharerSig.toLowerCase() !== expectedU && sharerSig.toLowerCase() !== expectedRef) {
       return false;
     }
@@ -1365,11 +1376,6 @@ function buildRefererCandidates(targetUrl, locUrl = "") {
   try {
     add(new URL(targetUrl).origin + "/");
   } catch {}
-  try {
-    add(new URL(SITEMAP_INDEX_URL).origin + "/");
-  } catch {}
-  add("https://www.viralkand.watch/");
-  add("https://viralkand.com/");
   add("");
   return list;
 }
@@ -1385,7 +1391,7 @@ async function fetchImageWithFallback(targetUrl) {
       if (ref) headers["Referer"] = ref;
       const upstream = await fetch(targetUrl, {
         headers,
-        signal: AbortSignal.timeout(7500),
+        signal: AbortSignal.timeout(4500),
       });
       if (upstream.ok) return upstream;
       try {
@@ -1990,22 +1996,47 @@ async function queryD1Videos(db, tab, catConfig, query, limit) {
     params.push(`%${query}%`, `%${query}%`);
   }
 
+  if (!conditions.length && tab === "random") {
+    const mxRow = await db.prepare(`SELECT MAX(id) AS mx, COUNT(*) AS cnt FROM videos`).first().catch(() => null);
+    const maxId = Number(mxRow?.mx || 0);
+    const totalCnt = Number(mxRow?.cnt || 0);
+    if (maxId > 0 && totalCnt > limit) {
+      const startId = Math.max(1, Math.floor(Math.random() * Math.max(1, maxId - limit)));
+      const firstBatch = await db
+        .prepare(`SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE id >= ? LIMIT ?`)
+        .bind(startId, limit)
+        .all();
+      const resList = firstBatch?.results || [];
+      if (resList.length >= limit) {
+        return { results: shuffleArray(resList) };
+      }
+      const need = limit - resList.length;
+      const wrapBatch = await db
+        .prepare(`SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE id < ? LIMIT ?`)
+        .bind(startId, need)
+        .all();
+      return { results: shuffleArray([...resList, ...(wrapBatch?.results || [])]) };
+    }
+  }
+
   const whereClause = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
-  let orderClause = "ORDER BY RANDOM()";
-  if (tab === "newest") orderClause = "ORDER BY pub_date DESC, id DESC";
-  else if (tab === "longest") orderClause = "ORDER BY duration DESC, id DESC";
+  if (tab === "newest") {
+    const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY pub_date DESC, id DESC LIMIT ?`;
+    params.push(limit);
+    return db.prepare(sql).bind(...params).all();
+  }
+  if (tab === "longest") {
+    const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY duration DESC, id DESC LIMIT ?`;
+    params.push(limit);
+    return db.prepare(sql).bind(...params).all();
+  }
 
-  const sql = `
-    SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date
-    FROM videos
-    ${whereClause}
-    ${orderClause}
-    LIMIT ?
-  `;
-  params.push(limit);
-
-  return db.prepare(sql).bind(...params).all();
+  const fetchLimit = Math.min(limit * 2, 60);
+  const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY id DESC LIMIT ?`;
+  params.push(fetchLimit);
+  const res = await db.prepare(sql).bind(...params).all();
+  return { results: shuffleArray(res?.results || []).slice(0, limit) };
 }
 
 /* ---------------- BACKGROUND SYNC LOGIC ---------------- */
@@ -2080,7 +2111,7 @@ async function syncLatestVideoSitemaps(env, force = false) {
 async function fetchIndexMap() {
   const map = new Map();
   try {
-    const xml = await fetchTextLimited(SITEMAP_INDEX_URL, 150000, 8000);
+    const xml = await fetchTextLimited(SITEMAP_INDEX_URL, 150000, 6000);
     let pos = 0;
     while (true) {
       const start = xml.indexOf("<sitemap>", pos);
@@ -2111,7 +2142,7 @@ async function getCachedVideoSitemapFast(url, ttlMs) {
 }
 
 async function fetchAndParseVideoSitemap(url, maxBytes = 380000) {
-  const xml = await fetchTextLimited(url, maxBytes, 12000);
+  const xml = await fetchTextLimited(url, maxBytes, 10000);
   const items = [];
   let pos = 0;
 
@@ -2144,7 +2175,7 @@ async function fetchAndParseVideoSitemap(url, maxBytes = 380000) {
   return items;
 }
 
-async function fetchTextLimited(url, maxBytes = 380000, timeoutMs = 12000) {
+async function fetchTextLimited(url, maxBytes = 380000, timeoutMs = 10000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
