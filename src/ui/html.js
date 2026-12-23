@@ -50,7 +50,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="referrer" content="same-origin" />
-  <meta name="theme-color" content="#090b10" />
+  <meta name="theme-color" content="#07090e" />
 
   <title>${escapeHtml(pageTitleText)}</title>
   <meta name="description" content="${escapeHtml(pageDescText)}" />
@@ -77,14 +77,20 @@ export function renderHtml(origin, initialData, sharedVideo) {
   <style>${getStyles()}</style>
 </head>
 <body oncontextmenu="return false;">
+  <div class="ambient-glow" aria-hidden="true"></div>
+
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand" id="homeBtn" role="button" tabindex="0">
         <div class="brand-icon">▶</div>
-        <div class="brand-name">indian<span>videos</span></div>
+        <div class="brand-text">
+          <div class="brand-name">indian<span>videos</span></div>
+          <div class="brand-tag">HD STREAMING</div>
+        </div>
       </div>
 
       <div class="top-right-actions">
+        <button class="vip-pill-btn" id="vipTopBtn" title="Premium Plans">💎 VIP</button>
         <button class="admin-top-btn" id="adminTopBtn">👑 Admin</button>
         <button class="menu-btn" id="menuBtn" aria-label="Open Categories Menu" aria-expanded="false" aria-controls="catDrawer">
           <span class="menu-dot" aria-hidden="true"></span>
@@ -102,7 +108,9 @@ export function renderHtml(origin, initialData, sharedVideo) {
   <section class="toolbar" id="toolbar" aria-label="Search and Sort">
     <div class="toolbar-inner">
       <div class="search-box">
-        <input type="search" id="searchInput" placeholder="Search videos..." aria-label="Search videos" />
+        <span class="search-icon" aria-hidden="true">🔍</span>
+        <input type="search" id="searchInput" placeholder="Search viral videos, categories..." aria-label="Search videos" />
+        <button class="search-clear-btn" id="searchClearBtn" type="button" aria-label="Clear search">✕</button>
       </div>
       <nav class="sort-tabs" id="topTabs" aria-label="Sort Options"></nav>
     </div>
@@ -125,8 +133,33 @@ export function renderHtml(origin, initialData, sharedVideo) {
   </aside>
 
   <main>
+    <!-- Website Broadcast Banner -->
+    <div class="broadcast-banner" id="broadcastBanner" role="region" aria-label="Announcement">
+      <div class="bc-icon">📢</div>
+      <div class="bc-content">
+        <div class="bc-title" id="bcBannerTitle">Announcement</div>
+        <div class="bc-msg" id="bcBannerMsg"></div>
+      </div>
+      <div class="bc-actions">
+        <a class="btn active bc-cta" id="bcBannerBtn" target="_blank" rel="noopener noreferrer">Open</a>
+        <button class="bc-close" id="bcBannerClose" type="button" aria-label="Dismiss Announcement">✕</button>
+      </div>
+    </div>
+
     <!-- Home & Trending Feed -->
     <section class="feed-section" id="feedSection">
+      <div class="quick-cats-wrap" id="quickCatsStrip" aria-label="Quick Categories"></div>
+
+      <div class="hero-spotlight" id="heroSpotlight"></div>
+
+      <div class="recent-strip-wrap" id="recentStripWrap">
+        <div class="recent-head">
+          <span>🕒 Recently Watched</span>
+          <button class="recent-clear-btn" id="clearRecentBtn" type="button">Clear</button>
+        </div>
+        <div class="recent-strip" id="recentStrip"></div>
+      </div>
+
       <div class="feed-head">
         <h1 class="page-title" id="pageTitle">Trending Videos</h1>
         <div class="status-text" id="statusText"></div>
@@ -160,6 +193,23 @@ export function renderHtml(origin, initialData, sharedVideo) {
     </div>
   </nav>
 
+  <!-- Website Broadcast Popup Modal -->
+  <div class="sheet-modal" id="broadcastPopup" role="dialog" aria-modal="true">
+    <div class="sheet-box bc-popup-box">
+      <div class="sheet-head">
+        <h2 id="bcPopupTitle">📢 Announcement</h2>
+        <button class="cat-close-btn" id="bcPopupClose">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="bc-popup-msg" id="bcPopupMsg"></div>
+        <div class="bc-popup-footer">
+          <a class="btn active" id="bcPopupBtn" target="_blank" rel="noopener noreferrer" style="flex:1;text-align:center;text-decoration:none;">Open Link</a>
+          <button class="btn" id="bcPopupOkBtn" type="button" style="flex:1;">Got It</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Buy Premium Modal -->
   <div class="sheet-modal" id="premiumModal" role="dialog" aria-modal="true">
     <div class="sheet-box">
@@ -189,6 +239,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
         <button class="btn active" id="backModal">← Back</button>
         <h2 id="modalTitle">Video</h2>
         <div class="player-actions">
+          <button class="btn" id="playerSaveBtn" title="Save Video">🔖</button>
           <button class="btn" id="shareModalBtn" title="Copy Share Link">🔗 Share</button>
           <button class="btn" id="fsBtn" title="Fullscreen">⛶</button>
         </div>
@@ -196,7 +247,6 @@ export function renderHtml(origin, initialData, sharedVideo) {
 
       <div class="stream-frame" id="streamFrame">
         <img id="playerPoster" class="player-poster-bg" draggable="false" alt="" />
-
         <video
           id="videoPlayer"
           autoplay
@@ -206,7 +256,6 @@ export function renderHtml(origin, initialData, sharedVideo) {
           controlsList="nodownload"
           oncontextmenu="return false;"
         ></video>
-
         <div class="buffering-overlay" id="bufferingOverlay">
           <div class="spinner"></div>
         </div>
@@ -232,6 +281,7 @@ export function renderHtml(origin, initialData, sharedVideo) {
 
       <div class="player-info">
         <div class="player-desc" id="modalDesc"></div>
+        <div class="player-upnext" id="playerUpNext"></div>
         <div id="playerAdSlot" style="margin-top:14px;min-height:250px;display:flex;align-items:center;justify-content:center;width:100%;"></div>
       </div>
     </div>
