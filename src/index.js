@@ -6,6 +6,7 @@ let cachedHmacKey = null;
 const MEM_CACHE = new Map();
 const SHARE_MEM = new Map();
 let MEM_POOL = [];
+let VIDEO_ID_CACHE = { ids: [], readyIds: [], ts: 0 };
 
 export default {
   async fetch(request, env, ctx) {
@@ -547,7 +548,7 @@ async function handleApiWatch(request, env) {
           .bind(Date.now(), reqUser.tgUserId)
           .run();
 
-        if ((deduct?.meta?.changes ?? 0) > 0) {
+        if (Number(deduct?.meta?.changes || 0) > 0) {
           await env.DB.prepare(
             `INSERT OR IGNORE INTO watched_videos (user_key, date_ist, media_key, created_at) VALUES (?, ?, ?, ?)`
           )
@@ -1079,6 +1080,7 @@ async function signItemsForClient(items, env, ctx = null, canBypassLimit = false
       }
 
       return {
+        id: item.id || null,
         title: item.title,
         desc: item.desc || "",
         duration: item.duration || 0,
@@ -1148,6 +1150,8 @@ function extractVideoUrlFromHtml(html, baseUrl = "") {
     /https?:\/\/[^"'\s<>\\)]+\.mp4(?:\?[^"'\s<>\\)]*)?/gi,
     /https?:\/\/[^"'\s<>\\)]+\.m3u8(?:\?[^"'\s<>\\)]*)?/gi,
     /https?:\/\/[^"'\s<>\\)]+\.webm(?:\?[^"'\s<>\\)]*)?/gi,
+    /"contentUrl"\s*:\s*"([^"]+)"/gi,
+    /(?:file|src|video_url)\s*:\s*["']([^"']+\.(?:mp4|m3u8|webm)[^"']*)["']/gi,
     /<source[^>]+src=["']([^"']+)["']/gi,
     /<video[^>]+src=["']([^"']+)["']/gi,
     /<meta[^>]+property=["']og:video(?::url|:secure_url)?["'][^>]+content=["']([^"']+)["']/gi,
@@ -1853,6 +1857,7 @@ async function saveItemsToD1(db, items, sitemapUrl, lastmod) {
     .bind(sitemapUrl, lastmod || "", now, items.length)
     .run();
 
+  VIDEO_ID_CACHE.ts = 0;
   return items.length;
 }
 
@@ -1866,7 +1871,7 @@ async function getFastInitialData(url, env, ctx) {
   if (env.DB) {
     try {
       await ensureSchema(env.DB);
-      const { results } = await queryD1Videos(env.DB, "random", catConfig, "", limit);
+      const { results } = await queryD1Videos(env.DB, "random", catConfig, "", limit, 0, []);
       if (results && results.length >= 6) {
         const signed = await signItemsForClient(results, env, ctx, false);
         ctx.waitUntil(checkAndRefreshIfStale(env, VIDEO_SITEMAPS, (Number(env.CACHE_TTL_SECONDS) || 600) * 1000));
@@ -1884,13 +1889,21 @@ async function getFastInitialData(url, env, ctx) {
   return null;
 }
 
-/* ---------------- MAIN VIDEOS API ---------------- */
+/* ---------------- MAIN VIDEOS API (6,000+ PAGINATION + TRUE RANDOM) ---------------- */
 
 async function handleApiVideos(request, url, env, ctx) {
   const tab = url.searchParams.get("tab") || "random";
   const catId = url.searchParams.get("cat") || "";
   const query = (url.searchParams.get("q") || "").trim();
   const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || Number(env.ITEMS_PER_PAGE) || 24, 6), 60);
+  const offset = Math.max(0, parseInt(url.searchParams.get("offset") || "0", 10) || 0);
+  const excludeRaw = url.searchParams.get("exclude") || "";
+  const excludeIds = excludeRaw
+    .split(",")
+    .map((x) => parseInt(x.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .slice(-150);
+
   const ttlMs = (Number(env.CACHE_TTL_SECONDS) || 600) * 1000;
 
   const reqUser = await resolveRequestUser(request, env);
@@ -1905,14 +1918,14 @@ async function handleApiVideos(request, url, env, ctx) {
   if (db) {
     try {
       await ensureSchema(db);
-      const { results } = await queryD1Videos(db, tab, catConfig, query, limit);
+      const { results } = await queryD1Videos(db, tab, catConfig, query, limit, offset, excludeIds);
       if (results && results.length > 0) {
         rawItems = results;
         ctx.waitUntil(checkAndRefreshIfStale(env, VIDEO_SITEMAPS, ttlMs));
       }
 
-      if (rawItems.length > 0 && rawItems.length < 8 && catConfig && !query) {
-        const { results: extra } = await queryD1Videos(db, tab, null, "", limit - rawItems.length);
+      if (offset === 0 && rawItems.length > 0 && rawItems.length < 8 && catConfig && !query) {
+        const { results: extra } = await queryD1Videos(db, tab, null, "", limit - rawItems.length, 0, excludeIds);
         const seen = new Set(rawItems.map((r) => r.loc));
         for (const r of extra || []) {
           if (!seen.has(r.loc)) rawItems.push(r);
@@ -1921,7 +1934,7 @@ async function handleApiVideos(request, url, env, ctx) {
     } catch {}
   }
 
-  if (rawItems.length === 0) {
+  if (rawItems.length === 0 && offset === 0) {
     let pool = [];
     const candidates = shuffleArray(VIDEO_SITEMAPS);
 
@@ -1983,7 +1996,42 @@ function addToMemPool(items) {
   }
 }
 
-async function queryD1Videos(db, tab, catConfig, query, limit) {
+async function getVideoIdPool(db) {
+  const now = Date.now();
+  if (VIDEO_ID_CACHE.ids.length && now - VIDEO_ID_CACHE.ts < 300000) {
+    return VIDEO_ID_CACHE;
+  }
+  const { results } = await db
+    .prepare(`SELECT id, (CASE WHEN mp4 != '' THEN 1 ELSE 0 END) AS has_mp4 FROM videos ORDER BY id DESC`)
+    .all();
+  const ids = [];
+  const readyIds = [];
+  for (const r of results || []) {
+    const id = Number(r.id);
+    if (id > 0) {
+      ids.push(id);
+      if (Number(r.has_mp4) === 1) readyIds.push(id);
+    }
+  }
+  VIDEO_ID_CACHE = { ids, readyIds, ts: now };
+  return VIDEO_ID_CACHE;
+}
+
+function pickRandomIds(pool, count, excludeSet) {
+  const filtered = excludeSet && excludeSet.size ? pool.filter((id) => !excludeSet.has(id)) : pool.slice();
+  const len = filtered.length;
+  if (!len) return [];
+  const take = Math.min(count, len);
+  for (let i = 0; i < take; i++) {
+    const j = i + Math.floor(Math.random() * (len - i));
+    const tmp = filtered[i];
+    filtered[i] = filtered[j];
+    filtered[j] = tmp;
+  }
+  return filtered.slice(0, take);
+}
+
+async function queryD1Videos(db, tab, catConfig, query, limit, offset = 0, excludeIds = []) {
   const conditions = [];
   const params = [];
 
@@ -2001,47 +2049,54 @@ async function queryD1Videos(db, tab, catConfig, query, limit) {
     params.push(`%${query}%`, `%${query}%`);
   }
 
+  // True non-repeating random across ALL 6,000+ videos
   if (!conditions.length && tab === "random") {
-    const mxRow = await db.prepare(`SELECT MAX(id) AS mx, COUNT(*) AS cnt FROM videos`).first().catch(() => null);
-    const maxId = Number(mxRow?.mx || 0);
-    const totalCnt = Number(mxRow?.cnt || 0);
-    if (maxId > 0 && totalCnt > limit) {
-      const startId = Math.max(1, Math.floor(Math.random() * Math.max(1, maxId - limit)));
-      const firstBatch = await db
-        .prepare(`SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE id >= ? LIMIT ?`)
-        .bind(startId, limit)
-        .all();
-      const resList = firstBatch?.results || [];
-      if (resList.length >= limit) {
-        return { results: shuffleArray(resList) };
+    try {
+      const idPool = await getVideoIdPool(db);
+      const excludeSet = new Set(excludeIds);
+      let sourcePool = idPool.readyIds.length >= 120 ? idPool.readyIds : idPool.ids;
+      let picked = pickRandomIds(sourcePool, limit, excludeSet);
+      if (picked.length < limit && sourcePool !== idPool.ids) {
+        for (const id of picked) excludeSet.add(id);
+        picked = picked.concat(pickRandomIds(idPool.ids, limit - picked.length, excludeSet));
       }
-      const need = limit - resList.length;
-      const wrapBatch = await db
-        .prepare(`SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE id < ? LIMIT ?`)
-        .bind(startId, need)
-        .all();
-      return { results: shuffleArray([...resList, ...(wrapBatch?.results || [])]) };
-    }
+      if (picked.length) {
+        const ph = picked.map(() => "?").join(",");
+        const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos WHERE id IN (${ph})`;
+        const res = await db.prepare(sql).bind(...picked).all();
+        return { results: shuffleArray(res?.results || []) };
+      }
+    } catch {}
+  }
+
+  if (tab === "random" && excludeIds.length) {
+    const ph = excludeIds.map(() => "?").join(",");
+    conditions.push(`id NOT IN (${ph})`);
+    for (const eid of excludeIds) params.push(eid);
   }
 
   const whereClause = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
   if (tab === "newest") {
-    const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY pub_date DESC, id DESC LIMIT ?`;
-    params.push(limit);
+    const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY pub_date DESC, id DESC LIMIT ? OFFSET ?`;
+    params.push(limit, offset);
     return db.prepare(sql).bind(...params).all();
   }
   if (tab === "longest") {
-    const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY duration DESC, id DESC LIMIT ?`;
-    params.push(limit);
+    const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY duration DESC, id DESC LIMIT ? OFFSET ?`;
+    params.push(limit, offset);
+    return db.prepare(sql).bind(...params).all();
+  }
+  if (tab === "popular" || tab === "most-viewed") {
+    const order = tab === "popular" ? "ORDER BY (CASE WHEN mp4 != '' THEN 0 ELSE 1 END), id DESC" : "ORDER BY (CASE WHEN mp4 != '' THEN 0 ELSE 1 END), duration DESC, id DESC";
+    const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ${order} LIMIT ? OFFSET ?`;
+    params.push(limit, offset);
     return db.prepare(sql).bind(...params).all();
   }
 
-  const fetchLimit = Math.min(limit * 2, 60);
-  const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY id DESC LIMIT ?`;
-  params.push(fetchLimit);
-  const res = await db.prepare(sql).bind(...params).all();
-  return { results: shuffleArray(res?.results || []).slice(0, limit) };
+  const sql = `SELECT id, loc, title, description AS desc, thumb, mp4, duration, pub_date AS date FROM videos ${whereClause} ORDER BY (CASE WHEN mp4 != '' THEN 0 ELSE 1 END), RANDOM() LIMIT ?`;
+  params.push(limit);
+  return db.prepare(sql).bind(...params).all();
 }
 
 /* ---------------- BACKGROUND SYNC LOGIC ---------------- */
