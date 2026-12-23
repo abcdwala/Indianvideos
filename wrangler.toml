@@ -1,6 +1,7 @@
 name = "indianvideos"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
+keep_vars = true
 
 [vars]
 CACHE_TTL_SECONDS = "600"
