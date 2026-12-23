@@ -203,9 +203,10 @@ async function resolveRequestUser(request, env) {
   const guestId = (request.headers.get("X-Guest-Id") || "").trim();
 
   let tgUserId = "";
+  let verifiedUser = null;
 
   if (env.BOT_TOKEN && initData) {
-    const verifiedUser = await verifyTelegramInitData(initData, env.BOT_TOKEN);
+    verifiedUser = await verifyTelegramInitData(initData, env.BOT_TOKEN);
     if (verifiedUser?.id) tgUserId = String(verifiedUser.id);
   } else {
     if (initData) {
@@ -221,7 +222,7 @@ async function resolveRequestUser(request, env) {
 
   const ip = request.headers.get("CF-Connecting-IP") || "anon";
   const userKey = tgUserId ? `tg:${tgUserId}` : guestId ? `g:${guestId}` : `ip:${ip}`;
-  return { tgUserId, userKey };
+  return { tgUserId, userKey, verifiedUser };
 }
 
 async function getAppSettings(db) {
@@ -231,6 +232,13 @@ async function getAppSettings(db) {
     qr_code: "",
     support_username: "",
     adsgram_block_id: "int-64351",
+    broadcast_active: "0",
+    broadcast_title: "",
+    broadcast_message: "",
+    broadcast_style: "banner",
+    broadcast_btn_text: "",
+    broadcast_btn_url: "",
+    broadcast_updated_at: "0",
   };
   if (!db) return defaults;
   try {
@@ -303,6 +311,15 @@ async function getUserAccessState(db, reqUser, env) {
     qrCode: settings.qr_code || "",
     supportUsername: settings.support_username || "",
     adsgramBlockId: settings.adsgram_block_id || "int-64351",
+    broadcast: {
+      active: settings.broadcast_active === "1" && Boolean((settings.broadcast_message || "").trim()),
+      title: settings.broadcast_title || "Announcement",
+      message: settings.broadcast_message || "",
+      style: settings.broadcast_style === "popup" ? "popup" : "banner",
+      btnText: settings.broadcast_btn_text || "",
+      btnUrl: settings.broadcast_btn_url || "",
+      updatedAt: settings.broadcast_updated_at || "0",
+    },
   };
 }
 
@@ -359,6 +376,10 @@ async function handleChannelCheck(request, env) {
       status === "member" ||
       (status === "restricted" && memberData.is_member === true);
 
+    if (isMember && user?.id) {
+      await saveBotUser(env.DB, user.id, user.username || "", user.first_name || "", false);
+    }
+
     return jsonResponse({ ok: true, member: isMember }, 200, { "Cache-Control": "no-store" });
   } catch {
     return jsonResponse(
@@ -370,6 +391,15 @@ async function handleChannelCheck(request, env) {
 
 async function handleApiMe(request, env) {
   const reqUser = await resolveRequestUser(request, env);
+  if (reqUser.verifiedUser?.id) {
+    await saveBotUser(
+      env.DB,
+      reqUser.verifiedUser.id,
+      reqUser.verifiedUser.username || "",
+      reqUser.verifiedUser.first_name || "",
+      false
+    );
+  }
   const access = await getUserAccessState(env.DB, reqUser, env);
   const plans = await getPlans(env.DB);
   return jsonResponse({ access, plans }, 200, { "Cache-Control": "no-store" });
@@ -510,8 +540,20 @@ async function handleAdminRoutes(request, url, env) {
     const { results: premiumUsers } = await env.DB.prepare(
       `SELECT user_id, plan_label, granted_by, granted_at, expires_at FROM premium_users ORDER BY granted_at DESC LIMIT 100`
     ).all();
+    const botStatsRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN is_blocked = 0 THEN 1 ELSE 0 END), 0) AS active FROM bot_users`
+    )
+      .first()
+      .catch(() => ({ total: 0, active: 0 }));
+
     return jsonResponse(
-      { settings, plans, premiumUsers: premiumUsers || [], istDate: getIstDateStr() },
+      {
+        settings,
+        plans,
+        premiumUsers: premiumUsers || [],
+        botStats: { total: Number(botStatsRow?.total || 0), active: Number(botStatsRow?.active || 0) },
+        istDate: getIstDateStr(),
+      },
       200,
       { "Cache-Control": "no-store" }
     );
@@ -554,6 +596,143 @@ async function handleAdminRoutes(request, url, env) {
     ]);
 
     return jsonResponse({ ok: true });
+  }
+
+  if (url.pathname === "/api/admin/broadcast/website" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const active = body.active ? "1" : "0";
+    const title = String(body.title || "Announcement").trim().slice(0, 80);
+    const message = String(body.message || "").trim().slice(0, 1000);
+    const style = body.style === "popup" ? "popup" : "banner";
+    const btnText = String(body.btn_text || "").trim().slice(0, 40);
+    const rawBtnUrl = String(body.btn_url || "").trim().slice(0, 300);
+    const btnUrl = /^https?:\/\/|^tg:\/\//i.test(rawBtnUrl) ? rawBtnUrl : "";
+
+    if (active === "1" && !message) {
+      return jsonResponse({ error: "Broadcast message cannot be empty" }, 400);
+    }
+
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('broadcast_active', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(active, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('broadcast_title', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(title, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('broadcast_message', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(message, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('broadcast_style', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(style, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('broadcast_btn_text', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(btnText, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('broadcast_btn_url', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(btnUrl, now),
+      env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('broadcast_updated_at', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).bind(String(now), now),
+    ]);
+
+    return jsonResponse({ ok: true });
+  }
+
+  if (url.pathname === "/api/admin/broadcast/bot" && request.method === "POST") {
+    if (!env.BOT_TOKEN) return jsonResponse({ error: "BOT_TOKEN not configured" }, 500);
+    const body = await request.json().catch(() => ({}));
+    const message = String(body.message || "").trim();
+    const btnText = String(body.btn_text || "").trim().slice(0, 40);
+    const rawBtnUrl = String(body.btn_url || "").trim().slice(0, 300);
+    const btnUrl = /^https?:\/\//i.test(rawBtnUrl) ? rawBtnUrl : "";
+    const includeAppBtn = body.include_app_btn !== false;
+    const afterId = String(body.after_id || "").trim();
+
+    if (!message) return jsonResponse({ error: "Bot broadcast message is required" }, 400);
+
+    const { results: users } = await env.DB.prepare(
+      `SELECT user_id FROM bot_users WHERE is_blocked = 0 AND user_id > ? ORDER BY user_id ASC LIMIT 20`
+    )
+      .bind(afterId)
+      .all();
+
+    const batch = users || [];
+    if (!batch.length) {
+      return jsonResponse({ ok: true, processed: 0, sent: 0, failed: 0, nextAfterId: afterId, done: true });
+    }
+
+    const keyboard = [];
+    if (btnText && btnUrl) keyboard.push([{ text: btnText, url: btnUrl }]);
+    if (includeAppBtn) keyboard.push([{ text: "⚡ Open Indianvideos", web_app: { url: url.origin } }]);
+
+    let sent = 0;
+    let failed = 0;
+    const blockedIds = [];
+
+    for (let i = 0; i < batch.length; i += 5) {
+      const chunk = batch.slice(i, i + 5);
+      await Promise.all(
+        chunk.map(async (u) => {
+          try {
+            const payload = {
+              chat_id: u.user_id,
+              text: message,
+              disable_web_page_preview: true,
+            };
+            if (keyboard.length) payload.reply_markup = { inline_keyboard: keyboard };
+
+            const tgRes = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(7000),
+            });
+            const tgJson = await tgRes.json().catch(() => ({}));
+            if (tgRes.ok && tgJson.ok) {
+              sent++;
+            } else {
+              failed++;
+              const desc = String(tgJson.description || "").toLowerCase();
+              if (
+                tgRes.status === 403 ||
+                desc.includes("blocked") ||
+                desc.includes("deactivated") ||
+                desc.includes("not found") ||
+                desc.includes("initiate")
+              ) {
+                blockedIds.push(u.user_id);
+              }
+            }
+          } catch {
+            failed++;
+          }
+        })
+      );
+    }
+
+    if (blockedIds.length) {
+      await env.DB.batch(
+        blockedIds.map((uid) => env.DB.prepare(`UPDATE bot_users SET is_blocked = 1 WHERE user_id = ?`).bind(uid))
+      ).catch(() => {});
+    }
+
+    return jsonResponse({
+      ok: true,
+      processed: batch.length,
+      sent,
+      failed,
+      nextAfterId: batch[batch.length - 1].user_id,
+      done: batch.length < 20,
+    });
   }
 
   if (url.pathname === "/api/admin/plans" && request.method === "POST") {
@@ -645,8 +824,6 @@ function isSameSiteRequest(request, url, expectedDest = "") {
   const referer = request.headers.get("Referer");
   if (referer && !referer.startsWith(url.origin + "/") && referer !== url.origin) return false;
 
-  // Native iOS/Android video players often omit Referer & Sec-Fetch-Site on Range requests.
-  // /m/v and /m/t are already protected by short-lived HMAC signed tokens.
   if (expectedDest !== "video" && expectedDest !== "image" && !secFetchSite && !referer) {
     return false;
   }
@@ -1065,7 +1242,7 @@ function buildRefererCandidates(targetUrl, locUrl = "") {
   } catch {}
   add("https://www.viralkand.watch/");
   add("https://viralkand.com/");
-  add(""); // No Referer fallback
+  add("");
   return list;
 }
 
@@ -1412,10 +1589,37 @@ async function ensureSchema(db) {
       created_at INTEGER NOT NULL,
       PRIMARY KEY (user_key, date_ist, media_key)
     )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS bot_users (
+      user_id TEXT PRIMARY KEY,
+      username TEXT,
+      first_name TEXT,
+      is_blocked INTEGER DEFAULT 0,
+      last_seen INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    )`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_videos_pub_date ON videos(pub_date)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_videos_duration ON videos(duration)`),
   ]);
   dbSchemaReady = true;
+}
+
+async function saveBotUser(db, userId, username = "", firstName = "", resetBlocked = false) {
+  if (!db || !userId || !/^\d+$/.test(String(userId))) return;
+  try {
+    await ensureSchema(db);
+    const now = Date.now();
+    await db.prepare(
+      `INSERT INTO bot_users (user_id, username, first_name, is_blocked, last_seen, created_at)
+       VALUES (?, ?, ?, 0, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         username = COALESCE(NULLIF(excluded.username, ''), bot_users.username),
+         first_name = COALESCE(NULLIF(excluded.first_name, ''), bot_users.first_name),
+         is_blocked = CASE WHEN ? = 1 THEN 0 ELSE bot_users.is_blocked END,
+         last_seen = excluded.last_seen`
+    )
+      .bind(String(userId), String(username || ""), String(firstName || ""), now, now, resetBlocked ? 1 : 0)
+      .run();
+  } catch {}
 }
 
 async function saveShareLinksToD1(db, links) {
@@ -1944,6 +2148,10 @@ async function handleTelegramWebhook(request, env, url) {
   const text = String(message?.text || "").trim();
 
   if (!chatId) return new Response("OK");
+
+  if (message?.chat?.type === "private" || Number(chatId) > 0) {
+    await saveBotUser(env.DB, chatId, message?.from?.username || "", message?.from?.first_name || "", true);
+  }
 
   let reply = "";
 
