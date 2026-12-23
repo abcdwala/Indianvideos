@@ -2214,4 +2214,3 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     startAccessGate();
   `;
 }
-```
