@@ -743,6 +743,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       }
       if (videoEl.getAttribute("src") !== item.playPath) {
         videoEl.src = item.playPath;
+        try { videoEl.load(); } catch {}
       }
     }
 
@@ -2035,7 +2036,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         thumbWrap.appendChild(img);
       }
       const scrim = document.createElement("div"); scrim.className = "thumb-scrim"; thumbWrap.appendChild(scrim);
-      const hd = document.createElement("span"); hd.className = "hd-badge"; hd.textContent = item.isHls ? "HD" : "HD"; thumbWrap.appendChild(hd);
+      const hd = document.createElement("span"); hd.className = "hd-badge"; hd.textContent = "HD"; thumbWrap.appendChild(hd);
       const playCircle = document.createElement("div"); playCircle.className = "play-circle"; playCircle.textContent = "▶"; thumbWrap.appendChild(playCircle);
 
       const durText = formatDuration(item.duration);
