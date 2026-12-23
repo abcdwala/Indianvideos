@@ -1,4 +1,6 @@
 
+
+```js
 export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson }) {
   return `
     const TG_BOT_URL = "https://t.me/Indianvdosbot";
