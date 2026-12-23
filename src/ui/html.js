@@ -166,8 +166,6 @@ export function renderHtml(origin, initialData, sharedVideo) {
 
       <div class="quick-cats-wrap" id="quickCatsStrip" aria-label="Quick Categories"></div>
 
-      <div class="hero-spotlight" id="heroSpotlight"></div>
-
       <div class="recent-strip-wrap" id="recentStripWrap">
         <div class="recent-head">
           <span>🕒 Recently Watched</span>
