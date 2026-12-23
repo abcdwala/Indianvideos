@@ -1,7 +1,8 @@
+
 export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson }) {
   return `
-    const TG_BOT_URL = "http://t.me/Indianvdosbot";
-    const TG_MINIAPP_DIRECT = "http://t.me/Indianvdosbot/viral";
+    const TG_BOT_URL = "https://t.me/Indianvdosbot";
+    const TG_MINIAPP_DIRECT = "https://t.me/Indianvdosbot/viral";
     const DEFAULT_ADSGRAM_BLOCK = "int-64351";
     const SAVED_KEY = "vk_saved_videos_v1";
     const RECENT_KEY = "vk_recent_videos_v1";
@@ -202,7 +203,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         return false;
       }
       if (e.key === "Escape") {
-        if (broadcastPopup.classList.contains("open")) closeBroadcastPopup();
+        if (shareEarnModal.classList.contains("open")) closeShareEarnModal();
+        else if (broadcastPopup.classList.contains("open")) closeBroadcastPopup();
         else if (adminModal.classList.contains("open")) closeAdminModal();
         else if (premiumModal.classList.contains("open")) closePremiumModal();
         else if (catDrawer.classList.contains("open")) closeCatDrawer();
@@ -236,12 +238,21 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     const catCountBadge = document.getElementById("catCountBadge");
     const menuBtn = document.getElementById("menuBtn");
     const menuBtnLabel = document.getElementById("menuBtnLabel");
+    const shareRewardTopBtn = document.getElementById("shareRewardTopBtn");
     const adminTopBtn = document.getElementById("adminTopBtn");
     const vipTopBtn = document.getElementById("vipTopBtn");
     const searchInput = document.getElementById("searchInput");
     const searchClearBtn = document.getElementById("searchClearBtn");
     const moreBtn = document.getElementById("moreBtn");
     const homeBtn = document.getElementById("homeBtn");
+
+    const shareEarnBar = document.getElementById("shareEarnBar");
+    const seBarTitle = document.getElementById("seBarTitle");
+    const seBarSub = document.getElementById("seBarSub");
+    const seBarBtn = document.getElementById("seBarBtn");
+    const shareEarnModal = document.getElementById("shareEarnModal");
+    const shareEarnModalBody = document.getElementById("shareEarnModalBody");
+    const closeShareEarnModalBtn = document.getElementById("closeShareEarnModal");
 
     const broadcastBanner = document.getElementById("broadcastBanner");
     const bcBannerTitle = document.getElementById("bcBannerTitle");
@@ -267,6 +278,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     const playerPoster = document.getElementById("playerPoster");
     const bufferingOverlay = document.getElementById("bufferingOverlay");
     const modalTitle = document.getElementById("modalTitle");
+    const descToggleWrap = document.getElementById("descToggleWrap");
+    const descToggleBtn = document.getElementById("descToggleBtn");
     const modalDesc = document.getElementById("modalDesc");
     const playerUpNext = document.getElementById("playerUpNext");
     const playerAdSlot = document.getElementById("playerAdSlot");
@@ -278,6 +291,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     const skipBackBtn = document.getElementById("skipBackBtn");
     const playPauseBtn = document.getElementById("playPauseBtn");
     const skipForwardBtn = document.getElementById("skipForwardBtn");
+    const nextVideoBtn = document.getElementById("nextVideoBtn");
     const playbackSpeed = document.getElementById("playbackSpeed");
     const pipBtn = document.getElementById("pipBtn");
 
@@ -303,6 +317,121 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     let shortsMuted = false;
 
     catCountBadge.textContent = String(CATEGORIES.length);
+
+    /* ---------------- SHARE & EARN AD-FREE VIDEOS ---------------- */
+
+    function getShareRewardInfo() {
+      const sr = meState.access && meState.access.shareReward;
+      return {
+        enabled: sr ? Boolean(sr.enabled) : false,
+        perShare: (sr && sr.perShare) || 5,
+        credits: (sr && sr.credits) || 0,
+        totalShares: (sr && sr.totalShares) || 0,
+        refCode: (sr && sr.refCode) || "",
+        shareTag: (sr && sr.shareTag) || "",
+      };
+    }
+
+    function buildInviteUrl() {
+      const sr = getShareRewardInfo();
+      if (sr.refCode) return TG_BOT_URL + "?startapp=" + encodeURIComponent(sr.refCode);
+      return TG_BOT_URL;
+    }
+
+    function shareInviteOnTelegram() {
+      const sr = getShareRewardInfo();
+      const inviteUrl = buildInviteUrl();
+      const shareText = "🔥 Watch Latest Desi & Viral HD Videos Free! Open with my link:";
+      const tgShareUrl = "https://t.me/share/url?url=" + encodeURIComponent(inviteUrl) + "&text=" + encodeURIComponent(shareText);
+      openExternalSafe(tgShareUrl);
+      showToast("Share to friends! +" + sr.perShare + " ad-free videos per friend");
+    }
+
+    async function copyTextSafe(text, msg) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(msg || "Copied!");
+      } catch {
+        const tmp = document.createElement("input");
+        tmp.value = text;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand("copy");
+        tmp.remove();
+        showToast(msg || "Copied!");
+      }
+    }
+
+    function renderShareEarnUi() {
+      const acc = meState.access;
+      const sr = getShareRewardInfo();
+      const showForUser = acc && sr.enabled && !acc.isAdmin && !acc.isPremium;
+
+      shareRewardTopBtn.classList.toggle("show", Boolean(showForUser));
+      shareEarnBar.classList.toggle("show", Boolean(showForUser));
+
+      if (showForUser) {
+        shareRewardTopBtn.textContent = sr.credits > 0 ? "🎁 Free (" + sr.credits + ")" : "🎁 +" + sr.perShare + " Free";
+        seBarTitle.textContent = "Share & Get " + sr.perShare + " Ad-Free Videos!";
+        seBarSub.textContent = "Bonus Ad-Free Credits: " + sr.credits + " • Friends Invited: " + sr.totalShares;
+      }
+    }
+
+    function openShareEarnModal() {
+      const sr = getShareRewardInfo();
+      const inviteUrl = buildInviteUrl();
+      shareEarnModalBody.innerHTML = "";
+
+      const statGrid = document.createElement("div");
+      statGrid.className = "se-stat-grid";
+      statGrid.innerHTML =
+        '<div class="se-stat-box"><div class="se-stat-num">' + sr.credits + '</div><div class="se-stat-lbl">Ad-Free Credits Left</div></div>' +
+        '<div class="se-stat-box"><div class="se-stat-num">' + sr.totalShares + '</div><div class="se-stat-lbl">Successful Shares</div></div>';
+
+      const howBox = document.createElement("div");
+      howBox.className = "se-how";
+      howBox.textContent =
+        "1. Share your link (or any video link) with friends on Telegram.\\n" +
+        "2. When a new friend opens your link, you instantly get +" + sr.perShare + " Ad-Free Video Credits!\\n" +
+        "3. Credits automatically unlock videos with NO ADS once your daily free views finish.";
+      howBox.style.whiteSpace = "pre-line";
+
+      const linkBox = document.createElement("div");
+      linkBox.className = "se-link-box";
+      linkBox.textContent = inviteUrl;
+
+      const btnRow = document.createElement("div");
+      btnRow.style.display = "flex";
+      btnRow.style.gap = "9px";
+
+      const tgBtn = document.createElement("button");
+      tgBtn.className = "btn active se-btn";
+      tgBtn.style.flex = "1";
+      tgBtn.textContent = "🚀 Share on Telegram";
+      tgBtn.addEventListener("click", shareInviteOnTelegram);
+
+      const cpBtn = document.createElement("button");
+      cpBtn.className = "btn";
+      cpBtn.style.flex = "1";
+      cpBtn.textContent = "📋 Copy Link";
+      cpBtn.addEventListener("click", () => copyTextSafe(inviteUrl, "✓ Invite link copied! +" + sr.perShare + " videos per friend"));
+
+      btnRow.appendChild(tgBtn);
+      btnRow.appendChild(cpBtn);
+
+      shareEarnModalBody.appendChild(statGrid);
+      shareEarnModalBody.appendChild(howBox);
+      shareEarnModalBody.appendChild(linkBox);
+      shareEarnModalBody.appendChild(btnRow);
+      shareEarnModal.classList.add("open");
+    }
+
+    function closeShareEarnModal() { shareEarnModal.classList.remove("open"); }
+    shareRewardTopBtn.addEventListener("click", openShareEarnModal);
+    shareEarnBar.addEventListener("click", openShareEarnModal);
+    seBarBtn.addEventListener("click", (e) => { e.stopPropagation(); openShareEarnModal(); });
+    closeShareEarnModalBtn.addEventListener("click", closeShareEarnModal);
+    shareEarnModal.addEventListener("click", (e) => { if (e.target === shareEarnModal) closeShareEarnModal(); });
 
     /* ---------------- SAVED & RECENTLY WATCHED (LOCALSTORAGE) ---------------- */
 
@@ -511,25 +640,27 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     }
 
     function buildShareUrl(item) {
-      if (item && item.startParam) return TG_BOT_URL + "?startapp=" + encodeURIComponent(item.startParam);
+      if (item && item.startParam) {
+        let param = item.startParam;
+        const sr = getShareRewardInfo();
+        if (sr.enabled && sr.shareTag && /^(vk_|vks_)/i.test(param) && !/_u\\d+_/i.test(param)) {
+          param = param + "_" + sr.shareTag;
+        }
+        return TG_BOT_URL + "?startapp=" + encodeURIComponent(param);
+      }
       return window.location.origin + ((item && item.sharePath) || "/");
     }
 
     async function sharePost(item) {
       const fullUrl = buildShareUrl(item);
-      try {
-        await navigator.clipboard.writeText(fullUrl);
-        showToast("✓ Telegram Mini App link copied!");
-      } catch {
-        const tmp = document.createElement("input");
-        tmp.value = fullUrl;
-        document.body.appendChild(tmp);
-        tmp.select();
-        document.execCommand("copy");
-        tmp.remove();
-        showToast("✓ Telegram Mini App link copied!");
+      const sr = getShareRewardInfo();
+      const msg = sr.enabled
+        ? "✓ Link copied! Share to get +" + sr.perShare + " ad-free videos!"
+        : "✓ Telegram Mini App link copied!";
+      await copyTextSafe(fullUrl, msg);
+      if (navigator.share) {
+        navigator.share({ title: item.title, url: fullUrl }).catch(() => {});
       }
-      if (navigator.share) navigator.share({ title: item.title, url: fullUrl }).catch(() => {});
     }
 
     /* ---------------- ADSTERRA PLAYER BANNER SLOT ---------------- */
@@ -625,6 +756,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         if (data.access && (data.access.isAdmin || data.access.isPremium)) {
           vipTopBtn.textContent = data.access.isAdmin ? "👑 Admin" : "💎 VIP Active";
         }
+        renderShareEarnUi();
         renderWebsiteBroadcast();
         if (activeNav === "me") renderMeProfile();
       } catch {}
@@ -633,7 +765,9 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     function willNeedAdBeforeWatch() {
       const acc = meState.access;
       if (!acc || acc.isAdmin || acc.isPremium) return false;
-      return (acc.usedToday || 0) >= (acc.freeLimit ?? 5);
+      if ((acc.usedToday || 0) < (acc.freeLimit ?? 5)) return false;
+      if (acc.shareReward && acc.shareReward.enabled && (acc.shareReward.credits || 0) > 0) return false;
+      return true;
     }
 
     function getAdsPerVideoCount(overrideCount) {
@@ -676,11 +810,18 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           }
         }
 
-        if (data.access) meState.access = data.access;
+        if (data.access) {
+          meState.access = data.access;
+          renderShareEarnUi();
+        }
         if (data.plans) meState.plans = data.plans;
         if (!data.allowed) {
           showToast(data.error || "Video unavailable");
           return { allowed: false };
+        }
+        if (data.usedShareCredit) {
+          const left = data.access?.shareReward?.credits ?? 0;
+          showToast("🎁 Share credit used! (" + left + " left)");
         }
         item.playPath = data.playPath;
         item.isHls = Boolean(data.isHls);
@@ -882,6 +1023,10 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           '<div class="form-group"><label class="form-label">Free No-Ad / Day (IST ' + (adminData.istDate || "") + ')</label><input type="number" min="0" max="1000" class="form-input" id="admFreeLimit" value="' + Number(s.free_daily_limit ?? 5) + '"></div>' +
           '<div class="form-group"><label class="form-label">Ads Per Video (1-10)</label><input type="number" min="1" max="10" class="form-input" id="admAdsPerVideo" value="' + Number(s.ads_per_video ?? 1) + '"></div>' +
           "</div>" +
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">🎁 Share & Earn System</label><select class="form-select" id="admShareEnabled"><option value="1"' + (s.share_reward_enabled !== "0" ? " selected" : "") + '>ON (Enabled)</option><option value="0"' + (s.share_reward_enabled === "0" ? " selected" : "") + '>OFF (Disabled)</option></select></div>' +
+          '<div class="form-group"><label class="form-label">Free Videos Per Share</label><input type="number" min="1" max="100" class="form-input" id="admShareVideos" value="' + Number(s.share_reward_videos ?? 5) + '"></div>' +
+          "</div>" +
           '<div class="form-group"><label class="form-label">AdsGram Block ID</label><input type="text" class="form-input" id="admAdsgramBlock" value="' + (s.adsgram_block_id || DEFAULT_ADSGRAM_BLOCK).replace(/"/g, "&quot;") + '"></div>' +
           '<div class="form-group"><label class="form-label">Support Telegram Username (without @)</label><input type="text" class="form-input" id="admSupportUname" placeholder="Indianvdosprtbot" value="' + (s.support_username || "").replace(/"/g, "&quot;") + '"></div>' +
           '<div class="form-group"><label class="form-label">Upload Payment QR Code Image</label><input type="file" accept="image/*" class="form-input" id="admQrFile"></div>' +
@@ -911,6 +1056,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           const payload = {
             free_daily_limit: document.getElementById("admFreeLimit").value,
             ads_per_video: document.getElementById("admAdsPerVideo").value,
+            share_reward_enabled: document.getElementById("admShareEnabled").value,
+            share_reward_videos: document.getElementById("admShareVideos").value,
             adsgram_block_id: document.getElementById("admAdsgramBlock").value.trim() || DEFAULT_ADSGRAM_BLOCK,
             support_username: document.getElementById("admSupportUname").value,
             qr_code: qrInput.value.trim(),
@@ -920,6 +1067,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           if (out.ok) {
             adminData.settings = Object.assign({}, adminData.settings, {
               free_daily_limit: String(payload.free_daily_limit), ads_per_video: String(payload.ads_per_video),
+              share_reward_enabled: String(payload.share_reward_enabled), share_reward_videos: String(payload.share_reward_videos),
               adsgram_block_id: payload.adsgram_block_id, support_username: payload.support_username.replace(/^@+/, ""), qr_code: payload.qr_code,
             });
             initAdsgram(payload.adsgram_block_id);
@@ -1413,6 +1561,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     function renderMeProfile() {
       const user = getTelegramUser();
       const access = meState.access || {};
+      const sr = getShareRewardInfo();
       const plans = meState.plans || [];
       const fullName = user ? [user.first_name, user.last_name].filter(Boolean).join(" ") || "Telegram User" : "Guest User";
       const initials = fullName.trim().slice(0, 1).toUpperCase() || "T";
@@ -1442,7 +1591,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       idBox.appendChild(idLeft);
       if (user && user.id) {
         const copyBtn = document.createElement("button"); copyBtn.className = "btn active"; copyBtn.textContent = "Copy ID";
-        copyBtn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(String(user.id)); showToast("✓ Telegram ID copied!"); } catch {} });
+        copyBtn.addEventListener("click", () => copyTextSafe(String(user.id), "✓ Telegram ID copied!"));
         idBox.appendChild(copyBtn);
       }
 
@@ -1458,7 +1607,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         const used = access.usedToday || 0, lim = access.freeLimit, adsCnt = getAdsPerVideoCount(access.adsPerVideo);
         const pct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 100;
         const uBox = document.createElement("div"); uBox.className = "usage-box";
-        uBox.innerHTML = '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' + used + " / " + lim + '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' + pct + '%"></div></div><div class="usage-sub">After ' + lim + " free no-ad videos, watch " + adsCnt + " ad" + (adsCnt > 1 ? "s" : "") + " per video — or buy Premium below! (Resets 12:00 AM IST)</div>";
+        uBox.innerHTML = '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' + used + " / " + lim + '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' + pct + '%"></div></div><div class="usage-sub">After ' + lim + " free no-ad videos, watch " + adsCnt + " ad" + (adsCnt > 1 ? "s" : "") + " per video — or share to get free ad-free videos! (Resets 12:00 AM IST)</div>";
         card.appendChild(uBox);
       }
 
@@ -1471,6 +1620,28 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       }
 
       meView.appendChild(card);
+
+      if (sr.enabled && !access.isAdmin && !access.isPremium) {
+        const seBox = document.createElement("div");
+        seBox.className = "section-box";
+        seBox.innerHTML =
+          '<div class="section-title">🎁 Share & Get Ad-Free Videos</div>' +
+          '<div class="se-stat-grid">' +
+          '<div class="se-stat-box"><div class="se-stat-num">' + sr.credits + '</div><div class="se-stat-lbl">Ad-Free Credits</div></div>' +
+          '<div class="se-stat-box"><div class="se-stat-num">' + sr.totalShares + '</div><div class="se-stat-lbl">Friends Invited</div></div>' +
+          "</div>" +
+          '<div class="plan-desc" style="margin-bottom:10px;">1 Friend = <b>' + sr.perShare + ' Ad-Free Videos</b>! Share your link or any video link.</div>';
+        const row = document.createElement("div");
+        row.style.display = "flex"; row.style.gap = "8px";
+        const b1 = document.createElement("button"); b1.className = "btn active se-btn"; b1.style.flex = "1"; b1.textContent = "🚀 Share on Telegram";
+        b1.addEventListener("click", shareInviteOnTelegram);
+        const b2 = document.createElement("button"); b2.className = "btn"; b2.style.flex = "1"; b2.textContent = "📋 Copy Link";
+        b2.addEventListener("click", () => copyTextSafe(buildInviteUrl(), "✓ Invite link copied!"));
+        row.appendChild(b1); row.appendChild(b2);
+        seBox.appendChild(row);
+        meView.appendChild(seBox);
+      }
+
       meView.appendChild(renderPlansAndQrHtml(access, plans));
     }
 
@@ -1710,12 +1881,29 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       }
     }
 
+    function resetDescriptionState(descText) {
+      const clean = (descText || "").trim();
+      modalDesc.classList.remove("open");
+      modalDesc.textContent = clean;
+      if (clean) {
+        descToggleWrap.classList.add("show");
+        descToggleBtn.textContent = "📝 Show Description ▾";
+      } else {
+        descToggleWrap.classList.remove("show");
+      }
+    }
+
+    descToggleBtn.addEventListener("click", () => {
+      const isOpen = modalDesc.classList.toggle("open");
+      descToggleBtn.textContent = isOpen ? "📝 Hide Description ▴" : "📝 Show Description ▾";
+    });
+
     function playInModal(item) {
       currentPlayingItem = item;
       pushRecentItem(item);
       updatePlayerSaveBtn();
       modalTitle.textContent = item.title;
-      modalDesc.textContent = item.desc || "";
+      resetDescriptionState(item.desc);
       renderUpNextInPlayer(item);
       playerPoster.src = item.thumbPath || "";
       playerPoster.classList.remove("hidden");
@@ -1735,6 +1923,16 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     playerSaveBtn.addEventListener("click", () => {
       if (currentPlayingItem) toggleSaveItem(currentPlayingItem);
     });
+
+    if (nextVideoBtn) {
+      nextVideoBtn.addEventListener("click", () => {
+        if (!loadedItems.length) return;
+        const idx = loadedItems.findIndex((x) => itemIdentity(x) === itemIdentity(currentPlayingItem));
+        const nextIdx = idx >= 0 ? (idx + 1) % loadedItems.length : 0;
+        const nextItem = loadedItems[nextIdx];
+        if (nextItem) openItem(nextItem);
+      });
+    }
 
     videoPlayer.addEventListener("waiting", () => bufferingOverlay.classList.add("show"));
     videoPlayer.addEventListener("canplay", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
@@ -1801,7 +1999,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       } else {
         currentPlayingItem = item;
         modalTitle.textContent = item.title;
-        modalDesc.textContent = "";
+        resetDescriptionState("");
         playerUpNext.innerHTML = "";
         playerPoster.src = item.thumbPath || "";
         playerPoster.classList.remove("hidden");
@@ -1923,7 +2121,9 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       }
 
       items.forEach((it) => loadedItems.push(it));
-      gridItems.forEach((it) => grid.appendChild(createCard(it)));
+      const frag = document.createDocumentFragment();
+      gridItems.forEach((it) => frag.appendChild(createCard(it)));
+      grid.appendChild(frag);
       renderRecentStrip();
 
       const heading = activeNav === "trending" ? "Trending • Latest Videos" : categoryName || (TOP_TABS.find((t) => t.id === activeTab)?.name || "Trending") + " Videos";
@@ -1995,12 +2195,18 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       if (SHARED_VIDEO) {
         meReadyPromise.finally(() => openItem(SHARED_VIDEO));
       } else {
-        const startParam = tgApp && tgApp.initDataUnsafe ? tgApp.initDataUnsafe.start_param : "";
+        const startParam =
+          (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.start_param) ||
+          urlParams.get("tgWebAppStartParam") ||
+          "";
         if (startParam) {
           Promise.all([
             meReadyPromise,
             fetch("/api/start?p=" + encodeURIComponent(startParam), { headers: tgHeaders() }).then((r) => r.json()),
-          ]).then(([, d]) => { if (d && d.item) openItem(d.item); }).catch(() => {});
+          ]).then(([, d]) => {
+            fetchMeState();
+            if (d && d.item) openItem(d.item);
+          }).catch(() => {});
         }
       }
     }
@@ -2008,3 +2214,4 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     startAccessGate();
   `;
 }
+```
