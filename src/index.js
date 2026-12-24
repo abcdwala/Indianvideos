@@ -2384,6 +2384,11 @@ async function handleTelegramWebhook(request, env, url) {
     await saveBotUser(env.DB, chatId, message?.from?.username || "", message?.from?.first_name || "", true);
   }
 
+  const startRefMatch = text.match(/^\/start(?:@\w+)?\s+(ref_\d+_[0-9a-f]{8}|vk_\d+_[0-9a-f]{8}_u\d+_[0-9a-f]{6}|vks_[0-9a-f]{16}_u\d+_[0-9a-f]{6})/i);
+  if (startRefMatch && env.DB) {
+    await resolveSharedStartParam(startRefMatch[1], env, false, String(chatId));
+  }
+
   let reply = "";
 
   if (/^\/start(?:@\w+)?(?:\s|$)/i.test(text)) {
