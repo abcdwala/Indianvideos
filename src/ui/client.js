@@ -330,6 +330,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     let toastTimer = null;
     let isPseudoFullscreen = false;
     let loadingMore = false;
+    let openingInProgress = false;
 
     let meState = { access: null, plans: [] };
     let adminData = { settings: {}, plans: [], premiumUsers: [], botStats: { total: 0, active: 0 }, istDate: "" };
@@ -366,7 +367,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     function shareInviteOnTelegram() {
       const sr = getShareRewardInfo();
       const inviteUrl = buildInviteUrl();
-      const shareText = "🔥 Watch Latest Desi & Viral HD Videos Free! Open with my link:";
+      const shareText = "🔥 Watch Latest Desi & Viral HD Videos Free! Tap to open:";
       const tgShareUrl = "https://t.me/share/url?url=" + encodeURIComponent(inviteUrl) + "&text=" + encodeURIComponent(shareText);
       openExternalSafe(tgShareUrl);
       showToast("Share to friends! +" + sr.perShare + " ad-free videos per friend");
@@ -397,8 +398,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
       if (showForUser) {
         shareRewardTopBtn.textContent = sr.credits > 0 ? "🎁 Free (" + sr.credits + ")" : "🎁 +" + sr.perShare + " Free";
-        seBarTitle.textContent = "Share & Get " + sr.perShare + " Ad-Free Videos!";
-        seBarSub.textContent = "Bonus Ad-Free Credits: " + sr.credits + " • Friends Invited: " + sr.totalShares;
+        seBarTitle.textContent = "Invite & Get " + sr.perShare + " Ad-Free Videos!";
+        seBarSub.textContent = "Credits Left: " + sr.credits + " • Friends Joined: " + sr.totalShares;
       }
     }
 
@@ -411,15 +412,15 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       statGrid.className = "se-stat-grid";
       statGrid.innerHTML =
         '<div class="se-stat-box"><div class="se-stat-num">' + sr.credits + '</div><div class="se-stat-lbl">Ad-Free Credits Left</div></div>' +
-        '<div class="se-stat-box"><div class="se-stat-num">' + sr.totalShares + '</div><div class="se-stat-lbl">Successful Shares</div></div>';
+        '<div class="se-stat-box"><div class="se-stat-num">' + sr.totalShares + '</div><div class="se-stat-lbl">Friends Joined</div></div>';
 
       const howBox = document.createElement("div");
       howBox.className = "se-how";
       howBox.style.whiteSpace = "pre-line";
       howBox.textContent = [
-        "1. Share your link (or any video link) with friends on Telegram.",
-        "2. When a new friend opens your link, you instantly get +" + sr.perShare + " Ad-Free Video Credits!",
-        "3. Credits automatically unlock videos with NO ADS once your daily free views finish."
+        "1. Neeche apna Invite Link share karein (ya kisi bhi video ka Share button dabayein).",
+        "2. Jab aapka friend link par click karke app open karega, aapko turant +" + sr.perShare + " Ad-Free Videos milenge!",
+        "3. Aap bina kisi Ad ke smoothly videos dekh payenge (1 credit = 1 full ad-free video)."
       ].join(String.fromCharCode(10));
 
       const linkBox = document.createElement("div");
@@ -439,7 +440,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       const cpBtn = document.createElement("button");
       cpBtn.className = "btn";
       cpBtn.style.flex = "1";
-      cpBtn.textContent = "📋 Copy Link";
+      cpBtn.textContent = "📋 Copy Invite Link";
       cpBtn.addEventListener("click", () => copyTextSafe(inviteUrl, "✓ Invite link copied! +" + sr.perShare + " videos per friend"));
 
       btnRow.appendChild(tgBtn);
@@ -1659,7 +1660,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         const used = access.usedToday || 0, lim = access.freeLimit, adsCnt = getAdsPerVideoCount(access.adsPerVideo);
         const pct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 100;
         const uBox = document.createElement("div"); uBox.className = "usage-box";
-        uBox.innerHTML = '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' + used + " / " + lim + '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' + pct + '%"></div></div><div class="usage-sub">After ' + lim + " free no-ad videos, watch " + adsCnt + " ad" + (adsCnt > 1 ? "s" : "") + " per video — or share to get free ad-free videos! (Resets 12:00 AM IST)</div>";
+        uBox.innerHTML = '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' + used + " / " + lim + '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' + pct + '%"></div></div><div class="usage-sub">After ' + lim + " free no-ad videos, watch " + adsCnt + " ad" + (adsCnt > 1 ? "s" : "") + " per video — or invite friends for Ad-Free credits! (Resets 12:00 AM IST)</div>";
         card.appendChild(uBox);
       }
 
@@ -1677,12 +1678,12 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         const seBox = document.createElement("div");
         seBox.className = "section-box";
         seBox.innerHTML =
-          '<div class="section-title">🎁 Share & Get Ad-Free Videos</div>' +
+          '<div class="section-title">🎁 Invite & Get Ad-Free Videos</div>' +
           '<div class="se-stat-grid">' +
           '<div class="se-stat-box"><div class="se-stat-num">' + sr.credits + '</div><div class="se-stat-lbl">Ad-Free Credits</div></div>' +
-          '<div class="se-stat-box"><div class="se-stat-num">' + sr.totalShares + '</div><div class="se-stat-lbl">Friends Invited</div></div>' +
+          '<div class="se-stat-box"><div class="se-stat-num">' + sr.totalShares + '</div><div class="se-stat-lbl">Friends Joined</div></div>' +
           "</div>" +
-          '<div class="plan-desc" style="margin-bottom:10px;">1 Friend = <b>' + sr.perShare + ' Ad-Free Videos</b>! Share your link or any video link.</div>';
+          '<div class="plan-desc" style="margin-bottom:10px;">1 Friend = <b>' + sr.perShare + ' Ad-Free Videos</b>! Share your invite link below.</div>';
         const row = document.createElement("div");
         row.style.display = "flex"; row.style.gap = "8px";
         const b1 = document.createElement("button"); b1.className = "btn active se-btn"; b1.style.flex = "1"; b1.textContent = "🚀 Share on Telegram";
@@ -1926,9 +1927,12 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     }
 
     videoPlayer.addEventListener("waiting", () => bufferingOverlay.classList.add("show"));
+    videoPlayer.addEventListener("loadedmetadata", () => bufferingOverlay.classList.remove("show"));
     videoPlayer.addEventListener("canplay", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
     videoPlayer.addEventListener("loadeddata", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
     videoPlayer.addEventListener("playing", () => { playerPoster.classList.add("hidden"); bufferingOverlay.classList.remove("show"); });
+    videoPlayer.addEventListener("pause", () => bufferingOverlay.classList.remove("show"));
+    videoPlayer.addEventListener("ended", () => bufferingOverlay.classList.remove("show"));
     videoPlayer.addEventListener("error", () => {
       if (!currentPlayingItem || (!videoPlayer.getAttribute("src") && !videoPlayer._hls)) return;
       handleModalVideoFatalError();
@@ -1981,35 +1985,37 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     }
 
     async function openItem(item) {
-      if (item.playPath) { playInModal(item); return; }
-      const needsAdNow = willNeedAdBeforeWatch();
-      let res;
-      if (needsAdNow) {
-        const [, unlockRes] = await Promise.all([showAdsgramSequence(getAdsPerVideoCount()), unlockVideoForWatch(item)]);
-        res = unlockRes;
-      } else {
-        currentPlayingItem = item;
-        modalTitle.textContent = item.title;
-        resetDescriptionState("");
-        playerUpNext.innerHTML = "";
-        playerPoster.src = item.thumbPath || "";
-        playerPoster.classList.remove("hidden");
-        cleanupVideoElement(videoPlayer);
-        videoPlayer.pause();
-        videoPlayer.removeAttribute("src");
-        bufferingOverlay.classList.add("show");
-        modal.classList.add("open");
-        document.body.style.overflow = "hidden";
-        res = await unlockVideoForWatch(item);
-        if (currentPlayingItem !== item) return;
-        if (res && res.allowed && res.showAd) {
-          modal.classList.remove("open");
-          bufferingOverlay.classList.remove("show");
-          await showAdsgramSequence(getAdsPerVideoCount(res.adsPerVideo));
-        }
+      if (!item) return;
+      if (item.playPath) {
+        playInModal(item);
+        return;
       }
-      if (res && res.allowed && item.playPath) playInModal(item);
-      else closePlayer();
+      if (openingInProgress) return;
+      openingInProgress = true;
+
+      try {
+        const needsAdNow = willNeedAdBeforeWatch();
+        let res;
+        if (needsAdNow) {
+          const [, unlockRes] = await Promise.all([
+            showAdsgramSequence(getAdsPerVideoCount()),
+            unlockVideoForWatch(item),
+          ]);
+          res = unlockRes;
+        } else {
+          showToast("⏳ Loading video...");
+          res = await unlockVideoForWatch(item);
+          if (res && res.allowed && res.showAd) {
+            await showAdsgramSequence(getAdsPerVideoCount(res.adsPerVideo));
+          }
+        }
+
+        if (res && res.allowed && item.playPath) {
+          playInModal(item);
+        }
+      } finally {
+        openingInProgress = false;
+      }
     }
 
     function closePlayer() {
