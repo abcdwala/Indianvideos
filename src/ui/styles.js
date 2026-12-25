@@ -1137,7 +1137,7 @@ export function getStyles() {
     .badge-exp-ok { color: #34d399; font-weight: 700; }
     .badge-exp-no { color: #f87171; font-weight: 700; }
 
-    /* Cinema Stream Frame Modal */
+    /* Cinema Stream & Embed Frame Modal */
     .modal {
       position: fixed;
       inset: 0;
@@ -1189,6 +1189,17 @@ export function getStyles() {
     .player-poster-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 1; transition: opacity 0.2s ease; }
     .player-poster-bg.hidden { opacity: 0; pointer-events: none; }
     .stream-frame video { position: relative; z-index: 2; width: 100%; height: 100%; max-height: 62dvh; object-fit: contain; background: transparent; display: block; }
+    .stream-frame video.hidden { display: none; }
+    .embed-frame {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: none;
+      background: #000;
+    }
+    .embed-frame.show { display: block; }
     .buffering-overlay {
       position: absolute;
       inset: 0;
@@ -1220,6 +1231,7 @@ export function getStyles() {
       background: #0d111b;
       border-bottom: 1px solid var(--border);
     }
+    .player-controls-extra.hidden { display: none; }
     .player-controls-extra .btn { min-height: 36px; padding: 6px 11px; border-radius: 10px; font-size: 0.79rem; }
     .player-controls-extra label { color: var(--muted); font-size: 0.78rem; font-weight: 700; }
     #playbackSpeed {
@@ -1358,7 +1370,8 @@ export function getStyles() {
     .modal.pseudo-fs .player-shell { width: 100vw !important; height: 100dvh !important; max-width: 100vw !important; max-height: 100dvh !important; border-radius: 0 !important; border: none !important; background: #000 !important; }
     .modal.pseudo-fs .player-topbar { position: absolute !important; top: 0; left: 0; right: 0; z-index: 10; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), transparent) !important; border-bottom: none !important; }
     .modal.pseudo-fs .stream-frame { flex: 1 1 auto !important; width: 100vw !important; height: 100dvh !important; max-height: 100dvh !important; aspect-ratio: auto !important; border-bottom: none !important; background: #000 !important; }
-    .modal.pseudo-fs .stream-frame video { width: 100% !important; height: 100% !important; max-height: 100dvh !important; object-fit: contain !important; }
+    .modal.pseudo-fs .stream-frame video,
+    .modal.pseudo-fs .embed-frame { width: 100% !important; height: 100% !important; max-height: 100dvh !important; object-fit: contain !important; }
     .modal.pseudo-fs .player-controls-extra, .modal.pseudo-fs .player-info { display: none !important; }
   `;
 }
