@@ -150,8 +150,20 @@ export function renderHtml(origin, initialData, sharedVideo) {
       </div>
     </div>
 
-    <!-- Home & Trending Feed -->
+    <!-- Home, Trending & VIP Feed -->
     <section class="feed-section" id="feedSection">
+      <!-- VIP Section Status Banner -->
+      <div class="vip-section-banner" id="vipSectionBanner">
+        <div class="vsb-left">
+          <div class="vsb-icon" id="vsbIcon">👑</div>
+          <div>
+            <div class="vsb-title" id="vsbTitle">VIP Exclusive Collection</div>
+            <div class="vsb-sub" id="vsbSub">Unlock all Premium Videos & go 100% Ad-Free</div>
+          </div>
+        </div>
+        <button class="btn active vsb-btn" id="vsbBuyBtn" type="button">Buy VIP 💎</button>
+      </div>
+
       <!-- Share & Get Ads-Free Compact Bar -->
       <div class="share-earn-bar" id="shareEarnBar">
         <div class="se-left">
@@ -197,11 +209,12 @@ export function renderHtml(origin, initialData, sharedVideo) {
     © ${new Date().getFullYear()} Indianvideos • Fast Mobile & Desktop Online Video Streaming
   </footer>
 
-  <!-- Fixed Bottom Navigation Bar (Home | Trending | Shorts | Me) -->
+  <!-- Fixed 5-Tab Bottom Navigation Bar (Home | Trend | VIP | Shorts | Me) -->
   <nav class="main-nav" aria-label="Main Navigation">
     <div class="main-nav-inner">
       <button class="nav-tab active" data-nav="home"><span>🏠</span><span>Home</span></button>
-      <button class="nav-tab" data-nav="trending"><span>🔥</span><span>Trending</span></button>
+      <button class="nav-tab" data-nav="trending"><span>🔥</span><span>Trend</span></button>
+      <button class="nav-tab nav-vip" data-nav="vip"><span>💎</span><span>VIP</span></button>
       <button class="nav-tab" data-nav="shorts"><span>🎬</span><span>Shorts</span></button>
       <button class="nav-tab" data-nav="me"><span>👤</span><span>Me</span></button>
     </div>
