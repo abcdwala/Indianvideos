@@ -452,6 +452,89 @@ async function handleApiMe(request, env) {
   return jsonResponse({ access, plans }, 200, { "Cache-Control": "no-store" });
 }
 
+/* ---------------- UNIVERSAL EMBED HOST CONVERTER ---------------- */
+
+function toEmbedPlayerUrl(rawUrl) {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return "";
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname;
+
+    // Already an embed/preview path on any host
+    if (/^\/(?:e|embed|preview)\//i.test(path) || /^\/embed-[a-z0-9]+/i.test(path)) {
+      return rawUrl;
+    }
+
+    // Streamtape & mirrors
+    if (/(?:streamtape|stape|streamta\.pe|watchadsontape|shavetape|tapeblocker|adblocktape|strtape|strcloud)/i.test(host)) {
+      const m = path.match(/^\/(?:v|e|embed)\/([a-zA-Z0-9_-]+)/);
+      if (m) return `https://${u.hostname}/e/${m[1]}`;
+    }
+
+    // DoodStream & mirrors
+    if (/(?:dood|d000d|d0o0d|do0od|ds2play|ds2video|vidply|myvidplay|doodstream)/i.test(host)) {
+      const m = path.match(/^\/(?:d|e|f)\/([a-zA-Z0-9_-]+)/);
+      if (m) return `https://${u.hostname}/e/${m[1]}`;
+    }
+
+    // Streamwish / Filemoon / Mixdrop / Vidhide / LuluStream / Filelions / Upstream / Streamhub / Earnvids
+    if (/(?:streamwish|wishembed|awish|dwish|mwish|sfastwish|flaswish|obeywish|cdnwish|playerwish|filemoon|moonmov|kerapoxy|mixdrop|mixdroop|vidhide|dhtpre|peytonepre|lulu|filelions|streamhub|upstream|earnvid|streamlare|dingtezuni)/i.test(host)) {
+      const m = path.match(/^\/(?:f|d|v|e|w)\/([a-zA-Z0-9_-]+)/);
+      if (m) return `https://${u.hostname}/e/${m[1]}`;
+    }
+
+    // VOE
+    if (/(?:^|\.)voe\./i.test(host)) {
+      const m = path.match(/^\/(?:e\/)?([a-zA-Z0-9_-]+)/);
+      if (m) return `https://${u.hostname}/e/${m[1]}`;
+    }
+
+    // Vidoza / Videzz
+    if (/(?:vidoza|videzz)\./i.test(host)) {
+      const m = path.match(/^\/(?:embed-)?([a-zA-Z0-9_-]+)(?:\.html)?/);
+      if (m) return `https://${u.hostname}/embed-${m[1]}.html`;
+    }
+
+    // Google Drive
+    if (host.includes("drive.google.com")) {
+      const m = path.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+      const id = m ? m[1] : u.searchParams.get("id");
+      if (id) return `https://drive.google.com/file/d/${id}/preview`;
+    }
+
+    // YouTube
+    if (host.includes("youtube.com") || host === "youtu.be") {
+      let vid = u.searchParams.get("v") || "";
+      if (!vid && host === "youtu.be") vid = path.replace(/^\/+/, "").split("/")[0];
+      if (!vid) {
+        const sm = path.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]+)/);
+        if (sm) vid = sm[1];
+      }
+      if (vid) return `https://www.youtube.com/embed/${vid}?autoplay=1&rel=0`;
+    }
+
+    // Vimeo
+    if (host.includes("vimeo.com")) {
+      const m = path.match(/^\/(\d+)/);
+      if (m) return `https://player.vimeo.com/video/${m[1]}`;
+    }
+
+    // Dailymotion
+    if (host.includes("dailymotion.com") || host === "dai.ly") {
+      const m = host === "dai.ly" ? path.match(/^\/([a-zA-Z0-9]+)/) : path.match(/^\/video\/([a-zA-Z0-9]+)/);
+      if (m) return `https://www.dailymotion.com/embed/video/${m[1]}`;
+    }
+
+    // OK.ru
+    if (host === "ok.ru" || host.endsWith(".ok.ru")) {
+      const m = path.match(/^\/(?:video|videoembed)\/(\d+)/);
+      if (m) return `https://ok.ru/videoembed/${m[1]}`;
+    }
+  } catch {}
+  return "";
+}
+
 /* ---------------- PREMIUM VIDEOS FEED (VIP SECTION) ---------------- */
 
 async function handleApiPremiumVideos(request, url, env) {
@@ -495,9 +578,12 @@ async function handleApiPremiumVideos(request, url, env) {
   const items = await Promise.all(
     (rowsRes?.results || []).map(async (row) => {
       const cleanUrl = normalizeVideoUrl(row.video_url || "");
+      const embedUrl = toEmbedPlayerUrl(cleanUrl);
+      const isDirect = !embedUrl && isLikelyDirectVideo(cleanUrl);
+
       const [thumbTok, playTok, watchKey] = await Promise.all([
         row.thumb ? signMediaToken(row.thumb, "t", secret) : Promise.resolve(""),
-        isUnlocked && isLikelyDirectVideo(cleanUrl) ? signMediaToken(cleanUrl, "v", secret, "") : Promise.resolve(""),
+        isUnlocked && isDirect ? signMediaToken(cleanUrl, "v", secret, "") : Promise.resolve(""),
         signPayload(
           {
             t: "wp",
@@ -524,7 +610,9 @@ async function handleApiPremiumVideos(request, url, env) {
         date: row.created_at ? new Date(Number(row.created_at)).toISOString() : "",
         thumbPath: thumbTok ? `/m/t?k=${encodeURIComponent(thumbTok)}` : "",
         playPath: playTok ? `/m/v?k=${encodeURIComponent(playTok)}` : "",
-        isHls: isHlsUrl(cleanUrl),
+        embedUrl: isUnlocked && embedUrl ? embedUrl : "",
+        isEmbed: Boolean(embedUrl),
+        isHls: isDirect && isHlsUrl(cleanUrl),
         watchKey,
       };
     })
@@ -567,29 +655,79 @@ async function handleApiWatch(request, env) {
       );
     }
 
-    let vipUrl = normalizeVideoUrl(payload.mp4 || "");
-    if (vipUrl && !isLikelyDirectVideo(vipUrl)) {
-      const resolved = await resolveFreshVideoFromLoc(vipUrl, null, { title: payload.title });
-      if (resolved?.mp4) vipUrl = resolved.mp4;
-    }
-
+    const vipUrl = normalizeVideoUrl(payload.mp4 || "");
     if (!vipUrl || !/^https?:\/\//i.test(vipUrl)) {
       return jsonResponse({ allowed: false, error: "VIP video link unavailable", access }, 200);
     }
 
-    const [playToken, thumbToken] = await Promise.all([
-      signMediaToken(vipUrl, "v", env.APP_SECRET, ""),
-      payload.thumb ? signMediaToken(payload.thumb, "t", env.APP_SECRET) : Promise.resolve(""),
-    ]);
+    const thumbToken = payload.thumb ? await signMediaToken(payload.thumb, "t", env.APP_SECRET) : "";
+    const thumbPath = thumbToken ? `/m/t?k=${encodeURIComponent(thumbToken)}` : "";
+
+    // 1. Check known Embed Hosts FIRST (Streamtape, DoodStream, Streamwish, Filemoon, Mixdrop, etc.)
+    const embedUrl = toEmbedPlayerUrl(vipUrl);
+    if (embedUrl) {
+      return jsonResponse(
+        {
+          allowed: true,
+          showAd: false,
+          adsPerVideo: 0,
+          isEmbed: true,
+          embedUrl,
+          thumbPath,
+          access,
+        },
+        200,
+        { "Cache-Control": "no-store" }
+      );
+    }
+
+    // 2. Direct MP4 / M3U8 / Stream URL
+    if (isLikelyDirectVideo(vipUrl)) {
+      const playToken = await signMediaToken(vipUrl, "v", env.APP_SECRET, "");
+      return jsonResponse(
+        {
+          allowed: true,
+          showAd: false,
+          adsPerVideo: 0,
+          isEmbed: false,
+          playPath: `/m/v?k=${encodeURIComponent(playToken)}`,
+          isHls: isHlsUrl(vipUrl),
+          thumbPath,
+          access,
+        },
+        200,
+        { "Cache-Control": "no-store" }
+      );
+    }
+
+    // 3. Unknown Webpage -> try scraping MP4/HLS, else fallback to Embed iframe
+    const resolved = await resolveFreshVideoFromLoc(vipUrl, null, { title: payload.title });
+    if (resolved?.mp4) {
+      const playToken = await signMediaToken(resolved.mp4, "v", env.APP_SECRET, vipUrl);
+      return jsonResponse(
+        {
+          allowed: true,
+          showAd: false,
+          adsPerVideo: 0,
+          isEmbed: false,
+          playPath: `/m/v?k=${encodeURIComponent(playToken)}`,
+          isHls: isHlsUrl(resolved.mp4),
+          thumbPath,
+          access,
+        },
+        200,
+        { "Cache-Control": "no-store" }
+      );
+    }
 
     return jsonResponse(
       {
         allowed: true,
         showAd: false,
         adsPerVideo: 0,
-        playPath: `/m/v?k=${encodeURIComponent(playToken)}`,
-        isHls: isHlsUrl(vipUrl),
-        thumbPath: thumbToken ? `/m/t?k=${encodeURIComponent(thumbToken)}` : "",
+        isEmbed: true,
+        embedUrl: vipUrl,
+        thumbPath,
         access,
       },
       200,
@@ -715,6 +853,7 @@ async function handleApiWatch(request, env) {
       showAd,
       usedShareCredit,
       adsPerVideo: showAd ? access.adsPerVideo : 0,
+      isEmbed: false,
       playPath,
       isHls: isHlsUrl(mp4),
       thumbPath,
