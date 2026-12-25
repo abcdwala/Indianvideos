@@ -294,12 +294,19 @@ export function renderHtml(origin, initialData, sharedVideo) {
           controlsList="nodownload"
           oncontextmenu="return false;"
         ></video>
+        <iframe
+          id="embedPlayer"
+          class="embed-frame"
+          allowfullscreen
+          allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+          referrerpolicy="no-referrer"
+        ></iframe>
         <div class="buffering-overlay" id="bufferingOverlay">
           <div class="spinner"></div>
         </div>
       </div>
 
-      <div class="player-controls-extra">
+      <div class="player-controls-extra" id="playerControlsExtra">
         <button class="btn" id="skipBackBtn" type="button">↶ 10s</button>
         <button class="btn" id="playPauseBtn" type="button">▶ Play</button>
         <button class="btn" id="skipForwardBtn" type="button">10s ↷</button>
