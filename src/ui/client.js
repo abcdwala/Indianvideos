@@ -245,6 +245,11 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     const feedSection = document.getElementById("feedSection");
     const shortsView = document.getElementById("shortsView");
     const meView = document.getElementById("meView");
+    const vipSectionBanner = document.getElementById("vipSectionBanner");
+    const vsbIcon = document.getElementById("vsbIcon");
+    const vsbTitle = document.getElementById("vsbTitle");
+    const vsbSub = document.getElementById("vsbSub");
+    const vsbBuyBtn = document.getElementById("vsbBuyBtn");
     const quickCatsStrip = document.getElementById("quickCatsStrip");
     const recentStripWrap = document.getElementById("recentStripWrap");
     const recentStrip = document.getElementById("recentStrip");
@@ -322,6 +327,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     let activeNav = "home";
     let activeTab = "random";
     let activeCatId = urlParams.get("cat") || "";
+    let activeVipCat = "";
+    let vipCategories = [];
     let showingSavedOnly = false;
     let searchTimer = null;
     let loadedItems = [];
@@ -333,7 +340,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     let openingInProgress = false;
 
     let meState = { access: null, plans: [] };
-    let adminData = { settings: {}, plans: [], premiumUsers: [], botStats: { total: 0, active: 0 }, istDate: "" };
+    let adminData = { settings: {}, plans: [], premiumUsers: [], premiumVideos: [], botStats: { total: 0, active: 0 }, istDate: "" };
     let activeAdminTab = "settings";
     let botBcRunning = false;
     let botBcStopRequested = false;
@@ -344,7 +351,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     catCountBadge.textContent = String(CATEGORIES.length);
 
-    /* ---------------- SHARE & EARN AD-FREE VIDEOS ---------------- */
+    /* ---------------- SHARE & EARN + VIP BANNER ---------------- */
 
     function getShareRewardInfo() {
       const sr = meState.access && meState.access.shareReward;
@@ -394,14 +401,34 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       const showForUser = acc && sr.enabled && !acc.isAdmin && !acc.isPremium;
 
       shareRewardTopBtn.classList.toggle("show", Boolean(showForUser));
-      shareEarnBar.classList.toggle("show", Boolean(showForUser));
+      shareEarnBar.classList.toggle("show", Boolean(showForUser && activeNav !== "vip"));
 
       if (showForUser) {
         shareRewardTopBtn.textContent = sr.credits > 0 ? "🎁 Free (" + sr.credits + ")" : "🎁 +" + sr.perShare + " Free";
         seBarTitle.textContent = "Invite & Get " + sr.perShare + " Ad-Free Videos!";
         seBarSub.textContent = "Credits Left: " + sr.credits + " • Friends Joined: " + sr.totalShares;
       }
+
+      if (activeNav === "vip") {
+        vipSectionBanner.classList.add("show");
+        const isVip = Boolean(acc && (acc.isAdmin || acc.isPremium));
+        if (isVip) {
+          vsbIcon.textContent = "💎";
+          vsbTitle.textContent = "VIP Unlocked • Exclusive Access";
+          vsbSub.textContent = "Watch all Premium Videos 100% Ad-Free!";
+          vsbBuyBtn.style.display = "none";
+        } else {
+          vsbIcon.textContent = "🔒";
+          vsbTitle.textContent = "VIP Exclusive Collection";
+          vsbSub.textContent = "Buy VIP to unlock all Premium Videos + Ad-Free!";
+          vsbBuyBtn.style.display = "inline-flex";
+        }
+      } else {
+        vipSectionBanner.classList.remove("show");
+      }
     }
+
+    vsbBuyBtn.addEventListener("click", () => openPremiumModal(meState.access || {}, meState.plans || []));
 
     function openShareEarnModal() {
       const sr = getShareRewardInfo();
@@ -463,7 +490,9 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     /* ---------------- SAVED & RECENTLY WATCHED (LOCALSTORAGE) ---------------- */
 
     function itemIdentity(item) {
-      return (item && (item.id || item.startParam || item.sharePath || item.title)) || "";
+      if (!item) return "";
+      if (item.isPremiumVideo) return "vip_" + item.id;
+      return item.id || item.startParam || item.sharePath || item.title || "";
     }
 
     function getSavedList() {
@@ -490,7 +519,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         showToast("Removed from Saved");
       } else {
         list.unshift({
-          id: item.id || null, title: item.title, desc: item.desc || "", duration: item.duration || 0,
+          id: item.id || null, isPremiumVideo: Boolean(item.isPremiumVideo), category: item.category || "",
+          title: item.title, desc: item.desc || "", duration: item.duration || 0,
           date: item.date || "", thumbPath: item.thumbPath || "",
           watchKey: item.watchKey || "", sharePath: item.sharePath || "", startParam: item.startParam || "",
         });
@@ -520,7 +550,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     }
 
     function pushRecentItem(item) {
-      if (!item || !item.title) return;
+      if (!item || !item.title || item.isPremiumVideo) return;
       const id = String(itemIdentity(item));
       const list = getRecentList().filter((x) => String(itemIdentity(x)) !== id);
       list.unshift({
@@ -803,7 +833,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       } catch {}
     }
 
-    function willNeedAdBeforeWatch() {
+    function willNeedAdBeforeWatch(item) {
+      if (item && item.isPremiumVideo) return false;
       const acc = meState.access;
       if (!acc || acc.isAdmin || acc.isPremium) return false;
       if ((acc.usedToday || 0) < (acc.freeLimit ?? 5)) return false;
@@ -860,6 +891,13 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           renderShareEarnUi();
         }
         if (data.plans) meState.plans = data.plans;
+
+        if (data.requirePremium) {
+          showToast(data.error || "💎 VIP Membership required!");
+          openPremiumModal(meState.access || {}, meState.plans || []);
+          return { allowed: false };
+        }
+
         if (!data.allowed || !data.playPath) {
           showToast(data.error || ("Video error (" + res.status + ")"));
           return { allowed: false };
@@ -885,7 +923,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       plansBox.className = "section-box";
       const pTitle = document.createElement("div");
       pTitle.className = "section-title";
-      pTitle.textContent = "💎 Premium Plans (100% Ad-Free)";
+      pTitle.textContent = "💎 VIP Plans (All VIP Videos + Ad-Free)";
       plansBox.appendChild(pTitle);
 
       if (plans && plans.length) {
@@ -993,7 +1031,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
     closePremiumModalBtn.addEventListener("click", closePremiumModal);
     premiumModal.addEventListener("click", (e) => { if (e.target === premiumModal) closePremiumModal(); });
 
-    /* ---------------- ADMIN PANEL (SETTINGS / BROADCAST / PLANS / PREMIUM) ---------------- */
+    /* ---------------- ADMIN PANEL (SETTINGS / VIP UPLOAD / BROADCAST / PLANS / USERS) ---------------- */
 
     function resizeQrImage(file) {
       return new Promise((resolve, reject) => {
@@ -1047,9 +1085,10 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       tabsWrap.className = "adm-tabs";
       const tabDefs = [
         { id: "settings", label: "⚙️ Settings" },
+        { id: "vip", label: "🎬 VIP Upload (" + (adminData.premiumVideos?.length || 0) + ")" },
         { id: "broadcast", label: "📢 Broadcast" },
         { id: "plans", label: "💎 Plans (" + (adminData.plans?.length || 0) + ")" },
-        { id: "premium", label: "👑 Premium" },
+        { id: "premium", label: "👑 Users" },
       ];
       tabDefs.forEach((td) => {
         const b = document.createElement("button");
@@ -1122,6 +1161,98 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
             fetchMeState();
             showToast("✓ Settings Saved!");
           } else showToast(out.error || "Save failed");
+        });
+      }
+
+      if (activeAdminTab === "vip") {
+        const pane = document.createElement("div");
+        const catNames = ["VIP Exclusive", "Uncut Webseries", "Desi Exclusive", "Hindi Audio VIP"].concat(CATEGORIES.map((c) => c.name));
+        let dlOpts = "";
+        catNames.forEach((cn) => {
+          dlOpts += '<option value="' + cn.replace(/"/g, "&quot;") + '"></option>';
+        });
+
+        pane.innerHTML =
+          '<div class="adm-card">' +
+          '<div class="adm-card-title"><span>🎬 Upload Manual VIP Video</span><span class="adm-stat-pill">VIP Only</span></div>' +
+          '<div class="form-group"><label class="form-label">Video Title *</label><input type="text" class="form-input" id="admVipTitle" placeholder="Exclusive VIP Full Video"></div>' +
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Category *</label><input type="text" list="vipCatSuggestions" class="form-input" id="admVipCat" value="VIP Exclusive"><datalist id="vipCatSuggestions">' + dlOpts + '</datalist></div>' +
+          '<div class="form-group"><label class="form-label">Duration (Minutes, Optional)</label><input type="number" min="0" step="0.5" class="form-input" id="admVipDur" placeholder="e.g. 12"></div>' +
+          "</div>" +
+          '<div class="form-group"><label class="form-label">Video Link (.mp4 / .m3u8 / Stream URL) *</label><input type="url" class="form-input" id="admVipUrl" placeholder="https://.../video.mp4"></div>' +
+          '<div class="form-group"><label class="form-label">Thumbnail Image URL (Optional)</label><input type="url" class="form-input" id="admVipThumb" placeholder="https://.../thumb.jpg"></div>' +
+          '<div class="form-group"><label class="form-label">Description (Optional)</label><textarea class="form-textarea" id="admVipDesc" placeholder="Short description for VIP users..."></textarea></div>' +
+          '<button class="btn active vsb-btn" id="admAddVipBtn" style="width:100%;">➕ Upload to VIP Section</button>' +
+          "</div>" +
+          '<div class="adm-list" id="admVipList"></div>';
+        adminModalBody.appendChild(pane);
+
+        const list = document.getElementById("admVipList");
+        if (!adminData.premiumVideos || !adminData.premiumVideos.length) {
+          list.innerHTML = '<div class="plan-desc">No VIP videos uploaded yet.</div>';
+        } else {
+          adminData.premiumVideos.forEach((pv) => {
+            const row = document.createElement("div");
+            row.className = "adm-row";
+            const main = document.createElement("div");
+            main.className = "adm-row-main";
+            const t = document.createElement("div");
+            t.className = "adm-row-title";
+            t.textContent = "💎 " + pv.title;
+            const s = document.createElement("div");
+            s.className = "adm-row-sub";
+            s.textContent = (pv.category || "VIP Exclusive") + " • " + (pv.video_url || "").slice(0, 60);
+            main.appendChild(t);
+            main.appendChild(s);
+            const del = document.createElement("button");
+            del.className = "btn danger";
+            del.textContent = "Delete";
+            del.addEventListener("click", async () => {
+              const r = await fetch("/api/admin/premium-videos?id=" + pv.id, { method: "DELETE", headers: tgHeaders() });
+              const d = await r.json();
+              if (d.ok) {
+                adminData.premiumVideos = d.premiumVideos;
+                renderAdminModal();
+                if (activeNav === "vip") loadContent(false);
+                showToast("✓ VIP video deleted");
+              }
+            });
+            row.appendChild(main);
+            row.appendChild(del);
+            list.appendChild(row);
+          });
+        }
+
+        document.getElementById("admAddVipBtn").addEventListener("click", async () => {
+          const btn = document.getElementById("admAddVipBtn");
+          btn.disabled = true;
+          try {
+            const body = {
+              title: document.getElementById("admVipTitle").value.trim(),
+              category: document.getElementById("admVipCat").value.trim() || "VIP Exclusive",
+              duration_minutes: document.getElementById("admVipDur").value,
+              video_url: document.getElementById("admVipUrl").value.trim(),
+              thumb: document.getElementById("admVipThumb").value.trim(),
+              description: document.getElementById("admVipDesc").value.trim(),
+            };
+            const r = await fetch("/api/admin/premium-videos", {
+              method: "POST",
+              headers: tgHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify(body),
+            });
+            const d = await r.json();
+            if (d.ok) {
+              adminData.premiumVideos = d.premiumVideos;
+              renderAdminModal();
+              if (activeNav === "vip") loadContent(false);
+              showToast("💎 VIP Video Uploaded!");
+            } else {
+              showToast(d.error || "Upload failed");
+            }
+          } finally {
+            btn.disabled = false;
+          }
         });
       }
 
@@ -1286,7 +1417,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           '<div class="form-group"><label class="form-label">Duration Value</label><input type="number" min="1" class="form-input" id="admPlanDurVal" value="7"></div>' +
           '<div class="form-group"><label class="form-label">Duration Unit</label><select class="form-select" id="admPlanDurUnit"><option value="minutes">Minutes</option><option value="days" selected>Days</option><option value="weeks">Weeks</option><option value="months">Months</option></select></div>' +
           "</div>" +
-          '<div class="form-group"><label class="form-label">Description (Optional)</label><input type="text" class="form-input" id="admPlanDesc" placeholder="Unlimited Videos • No Ads"></div>' +
+          '<div class="form-group"><label class="form-label">Description (Optional)</label><input type="text" class="form-input" id="admPlanDesc" placeholder="All VIP Videos • No Ads"></div>' +
           '<button class="btn active" id="admAddPlanBtn" style="width:100%;">➕ Add Plan</button>' +
           '<div class="adm-list" id="admPlansList"></div>';
         adminModalBody.appendChild(pane);
@@ -1343,7 +1474,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
           '<div class="form-group"><label class="form-label">Duration Unit</label><select class="form-select" id="admPremDurUnit"><option value="minutes">Minutes</option><option value="days" selected>Days</option><option value="weeks">Weeks</option><option value="months">Months</option></select></div>' +
           "</div>" +
           '<div class="form-group"><label class="form-label">Plan Label</label><input type="text" class="form-input" id="admPremLabel" value="7 Days VIP"></div>' +
-          '<button class="btn active" id="admGrantPremBtn" style="width:100%;">✅ Activate No-Ad Premium (IST Auto-Expire)</button>' +
+          '<button class="btn active" id="admGrantPremBtn" style="width:100%;">✅ Activate No-Ad VIP (IST Auto-Expire)</button>' +
           '<div class="adm-list" id="admPremList"></div>';
         adminModalBody.appendChild(pane);
 
@@ -1405,7 +1536,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       }
     }
 
-    /* ---------------- 4-TAB BAR (HOME / TRENDING / SHORTS / ME) ---------------- */
+    /* ---------------- 5-TAB BAR (HOME / TREND / VIP / SHORTS / ME) ---------------- */
 
     function pauseAllShorts() {
       shortsView.querySelectorAll("video").forEach((v) => { try { v.pause(); } catch {} });
@@ -1417,17 +1548,24 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       document.querySelectorAll("[data-nav]").forEach((btn) => btn.classList.toggle("active", btn.dataset.nav === nav));
       document.body.classList.toggle("shorts-mode", nav === "shorts");
       toolbar.classList.toggle("hidden", nav === "shorts" || nav === "me");
+      topTabsEl.classList.toggle("hidden", nav === "vip");
       feedSection.classList.toggle("hidden", nav === "shorts" || nav === "me");
       shortsView.classList.toggle("active", nav === "shorts");
       meView.classList.toggle("active", nav === "me");
 
+      renderShareEarnUi();
       if (nav !== "shorts") pauseAllShorts();
+
       if (nav === "home") {
-        if (activeTab === "newest" && !activeCatId) { activeTab = "random"; updateActiveButtons(); }
+        if (activeTab === "newest" && !activeCatId) activeTab = "random";
+        updateActiveButtons();
         loadContent(false);
       } else if (nav === "trending") {
         activeTab = "newest";
         activeCatId = "";
+        updateActiveButtons();
+        loadContent(false);
+      } else if (nav === "vip") {
         updateActiveButtons();
         loadContent(false);
       } else if (nav === "shorts") {
@@ -1477,7 +1615,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
       if (!item.playPath) {
         slide.classList.add("loading");
-        const needsAdNow = willNeedAdBeforeWatch();
+        const needsAdNow = willNeedAdBeforeWatch(item);
         let res;
         if (needsAdNow) {
           const [, unlockRes] = await Promise.all([showAdsgramSequence(getAdsPerVideoCount()), unlockVideoForWatch(item)]);
@@ -1634,8 +1772,8 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       const nameEl = document.createElement("div"); nameEl.className = "me-name"; nameEl.textContent = fullName;
       const unameEl = document.createElement("div"); unameEl.className = "me-username"; unameEl.textContent = usernameText;
       const badge = document.createElement("div");
-      if (access.isAdmin) { badge.className = "status-badge admin"; badge.textContent = "👑 ADMIN • NO ADS • UNLIMITED"; }
-      else if (access.isPremium && access.premium) { badge.className = "status-badge premium"; badge.textContent = "💎 " + access.premium.planLabel + " • NO ADS • Exp: " + formatIstTime(access.premium.expiresAt); }
+      if (access.isAdmin) { badge.className = "status-badge admin"; badge.textContent = "👑 ADMIN • VIP + NO ADS"; }
+      else if (access.isPremium && access.premium) { badge.className = "status-badge premium"; badge.textContent = "💎 " + access.premium.planLabel + " • VIP UNLOCKED • Exp: " + formatIstTime(access.premium.expiresAt); }
       else { badge.className = "status-badge free"; badge.textContent = "🆓 FREE PLAN (AD + UNLIMITED)"; }
 
       const idBox = document.createElement("div"); idBox.className = "me-id-box";
@@ -1653,14 +1791,14 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       if (access.isAdmin) {
         const admBtn = document.createElement("button");
         admBtn.className = "btn active"; admBtn.style.width = "100%"; admBtn.style.marginTop = "12px"; admBtn.style.padding = "10px";
-        admBtn.textContent = "⚙️ Open Admin Panel & Broadcast";
+        admBtn.textContent = "⚙️ Open Admin Panel (VIP Upload & Broadcast)";
         admBtn.addEventListener("click", openAdminModal);
         card.appendChild(admBtn);
       } else if (!access.isPremium && typeof access.freeLimit === "number") {
         const used = access.usedToday || 0, lim = access.freeLimit, adsCnt = getAdsPerVideoCount(access.adsPerVideo);
         const pct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 100;
         const uBox = document.createElement("div"); uBox.className = "usage-box";
-        uBox.innerHTML = '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' + used + " / " + lim + '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' + pct + '%"></div></div><div class="usage-sub">After ' + lim + " free no-ad videos, watch " + adsCnt + " ad" + (adsCnt > 1 ? "s" : "") + " per video — or invite friends for Ad-Free credits! (Resets 12:00 AM IST)</div>";
+        uBox.innerHTML = '<div class="usage-head"><span>Free No-Ad Views Today (IST)</span><span>' + used + " / " + lim + '</span></div><div class="usage-bar"><div class="usage-fill" style="width:' + pct + '%"></div></div><div class="usage-sub">After ' + lim + " free no-ad videos, watch " + adsCnt + " ad" + (adsCnt > 1 ? "s" : "") + " per video — or buy VIP for Exclusive Videos + Ad-Free!</div>";
         card.appendChild(uBox);
       }
 
@@ -1716,6 +1854,23 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     function renderQuickCategories() {
       quickCatsStrip.innerHTML = "";
+      if (activeNav === "vip") {
+        const allVip = document.createElement("button");
+        allVip.className = "qcat-chip vip-chip" + (!activeVipCat ? " active" : "");
+        allVip.textContent = "💎 All VIP";
+        allVip.addEventListener("click", () => { activeVipCat = ""; renderQuickCategories(); loadContent(false); });
+        quickCatsStrip.appendChild(allVip);
+
+        vipCategories.forEach((catName) => {
+          const chip = document.createElement("button");
+          chip.className = "qcat-chip vip-chip" + (activeVipCat === catName ? " active" : "");
+          chip.textContent = catName;
+          chip.addEventListener("click", () => { activeVipCat = catName; renderQuickCategories(); loadContent(false); });
+          quickCatsStrip.appendChild(chip);
+        });
+        return;
+      }
+
       const savedCount = getSavedList().length;
 
       const allChip = document.createElement("button");
@@ -1723,6 +1878,12 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       allChip.textContent = "🔥 All";
       allChip.addEventListener("click", () => { showingSavedOnly = false; selectCategory(""); });
       quickCatsStrip.appendChild(allChip);
+
+      const vipChip = document.createElement("button");
+      vipChip.className = "qcat-chip vip-chip";
+      vipChip.textContent = "💎 VIP Videos";
+      vipChip.addEventListener("click", () => switchNav("vip"));
+      quickCatsStrip.appendChild(vipChip);
 
       const savedChip = document.createElement("button");
       savedChip.className = "qcat-chip" + (showingSavedOnly ? " active" : "");
@@ -1783,14 +1944,18 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     function selectCategory(catId) {
       activeCatId = catId;
-      if (activeNav === "shorts" || activeNav === "me") {
+      if (activeNav !== "home" && activeNav !== "trending") {
         activeNav = "home";
         document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === "home"));
         document.body.classList.remove("shorts-mode");
-        toolbar.classList.remove("hidden"); feedSection.classList.remove("hidden");
-        shortsView.classList.remove("active"); meView.classList.remove("active");
+        toolbar.classList.remove("hidden");
+        topTabsEl.classList.remove("hidden");
+        feedSection.classList.remove("hidden");
+        shortsView.classList.remove("active");
+        meView.classList.remove("active");
         pauseAllShorts();
       }
+      renderShareEarnUi();
       updateActiveButtons();
       loadContent(false);
     }
@@ -1901,11 +2066,12 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       bufferingOverlay.classList.add("show");
       videoPlayer.poster = item.thumbPath || "";
       videoPlayer.preload = "auto";
+      shareModalBtn.style.display = item.isPremiumVideo ? "none" : "inline-flex";
       attachVideoSource(videoPlayer, item, handleModalVideoFatalError);
       modal.classList.add("open");
       document.body.style.overflow = "hidden";
       loadPlayerBannerAd();
-      if (item.sharePath && !tgApp) {
+      if (item.sharePath && !tgApp && !item.isPremiumVideo) {
         try { history.replaceState(null, "", item.sharePath); } catch {}
       }
       tryPlayModalVideo();
@@ -1986,6 +2152,16 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     async function openItem(item) {
       if (!item) return;
+
+      if (item.isPremiumVideo) {
+        const acc = meState.access;
+        if (acc && !acc.isAdmin && !acc.isPremium) {
+          showToast("💎 VIP Membership required to watch Premium Videos!");
+          openPremiumModal(acc, meState.plans || []);
+          return;
+        }
+      }
+
       if (item.playPath) {
         playInModal(item);
         return;
@@ -1994,7 +2170,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       openingInProgress = true;
 
       try {
-        const needsAdNow = willNeedAdBeforeWatch();
+        const needsAdNow = willNeedAdBeforeWatch(item);
         let res;
         if (needsAdNow) {
           const [, unlockRes] = await Promise.all([
@@ -2036,7 +2212,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
     function createCard(item, idx = 99) {
       const card = document.createElement("article");
-      card.className = "card";
+      card.className = "card" + (item.isPremiumVideo ? " vip-card" : "");
       const thumbWrap = document.createElement("div");
       thumbWrap.className = "thumb-wrap";
       thumbWrap.addEventListener("click", () => openItem(item));
@@ -2050,10 +2226,35 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         img.alt = item.title;
         img.src = item.thumbPath;
         thumbWrap.appendChild(img);
+      } else {
+        const ph = document.createElement("div");
+        ph.className = "thumb-placeholder";
+        ph.textContent = item.isPremiumVideo ? "💎" : "🎬";
+        thumbWrap.appendChild(ph);
       }
+
       const scrim = document.createElement("div"); scrim.className = "thumb-scrim"; thumbWrap.appendChild(scrim);
-      const hd = document.createElement("span"); hd.className = "hd-badge"; hd.textContent = "HD"; thumbWrap.appendChild(hd);
-      const playCircle = document.createElement("div"); playCircle.className = "play-circle"; playCircle.textContent = "▶"; thumbWrap.appendChild(playCircle);
+      const badge = document.createElement("span");
+      if (item.isPremiumVideo) {
+        badge.className = "vip-badge";
+        badge.textContent = "💎 VIP";
+      } else {
+        badge.className = "hd-badge";
+        badge.textContent = "HD";
+      }
+      thumbWrap.appendChild(badge);
+
+      if (item.isPremiumVideo && item.locked) {
+        const lockPill = document.createElement("span");
+        lockPill.className = "vip-lock-pill";
+        lockPill.textContent = "🔒 VIP";
+        thumbWrap.appendChild(lockPill);
+      }
+
+      const playCircle = document.createElement("div");
+      playCircle.className = "play-circle";
+      playCircle.textContent = item.isPremiumVideo && item.locked ? "🔒" : "▶";
+      thumbWrap.appendChild(playCircle);
 
       const durText = formatDuration(item.duration);
       if (durText) {
@@ -2066,7 +2267,9 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
       const metaRow = document.createElement("div"); metaRow.className = "card-meta-row";
       const meta = document.createElement("span"); meta.className = "card-meta";
-      meta.textContent = item.date ? new Date(item.date).toLocaleDateString() : "HD Video";
+      meta.textContent = item.isPremiumVideo
+        ? (item.category || "VIP Exclusive")
+        : (item.date ? new Date(item.date).toLocaleDateString() : "HD Video");
 
       const acts = document.createElement("div"); acts.className = "card-actions";
       const saveBtn = document.createElement("button");
@@ -2078,14 +2281,17 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         const saved = toggleSaveItem(item);
         saveBtn.classList.toggle("saved", saved);
       });
+      acts.appendChild(saveBtn);
 
-      const shareBtn = document.createElement("button");
-      shareBtn.className = "share-mini";
-      shareBtn.title = "Share";
-      shareBtn.textContent = "🔗";
-      shareBtn.addEventListener("click", (e) => { e.stopPropagation(); sharePost(item); });
+      if (!item.isPremiumVideo) {
+        const shareBtn = document.createElement("button");
+        shareBtn.className = "share-mini";
+        shareBtn.title = "Share";
+        shareBtn.textContent = "🔗";
+        shareBtn.addEventListener("click", (e) => { e.stopPropagation(); sharePost(item); });
+        acts.appendChild(shareBtn);
+      }
 
-      acts.appendChild(saveBtn); acts.appendChild(shareBtn);
       metaRow.appendChild(meta); metaRow.appendChild(acts);
       body.appendChild(title); body.appendChild(metaRow);
       card.appendChild(thumbWrap); card.appendChild(body);
@@ -2114,6 +2320,14 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
         loadedKeys = new Set();
       }
 
+      if (!append && items.length === 0 && activeNav === "vip") {
+        grid.innerHTML = '<div class="plan-desc" style="grid-column:1/-1;text-align:center;padding:34px 12px;">No VIP videos uploaded yet.</div>';
+        moreBtn.style.display = "none";
+        pageTitle.textContent = activeVipCat ? "💎 VIP • " + activeVipCat : "💎 VIP Exclusive Videos";
+        statusText.textContent = "0 videos";
+        return 0;
+      }
+
       const baseIdx = loadedItems.length;
       const frag = document.createDocumentFragment();
       let addedCount = 0;
@@ -2130,11 +2344,16 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       grid.appendChild(frag);
       renderRecentStrip();
 
-      moreBtn.style.display = items.length === 0 ? "none" : "inline-block";
+      moreBtn.style.display = items.length < 24 && activeNav === "vip" ? "none" : (items.length === 0 ? "none" : "inline-block");
       moreBtn.textContent = "Load More Videos";
       moreBtn.disabled = false;
 
-      const heading = activeNav === "trending" ? "Trending • Latest Videos" : categoryName || (TOP_TABS.find((t) => t.id === activeTab)?.name || "Trending") + " Videos";
+      const heading =
+        activeNav === "vip"
+          ? (activeVipCat ? "💎 VIP • " + activeVipCat : "💎 VIP Exclusive Videos")
+          : activeNav === "trending"
+          ? "Trending • Latest Videos"
+          : categoryName || (TOP_TABS.find((t) => t.id === activeTab)?.name || "Trending") + " Videos";
       pageTitle.textContent = heading;
       statusText.textContent = loadedItems.length + " videos";
       return addedCount;
@@ -2147,7 +2366,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       if (!append && retryAttempt === 0) {
         loadedItems = [];
         loadedKeys = new Set();
-        showSkeletons(12);
+        showSkeletons(activeNav === "vip" ? 6 : 12);
         statusText.textContent = "Loading...";
       }
       if (append) {
@@ -2158,23 +2377,37 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
 
       const q = encodeURIComponent(searchInput.value.trim());
       const offsetVal = append ? loadedItems.length : 0;
-      const excludeVal = append
-        ? loadedItems.map((x) => x.id).filter((id) => id > 0).slice(-140).join(",")
-        : "";
-      const apiUrl =
-        "/api/videos?tab=" + encodeURIComponent(activeTab) +
-        "&cat=" + encodeURIComponent(activeCatId) +
-        "&q=" + q +
-        "&limit=24&offset=" + offsetVal +
-        (excludeVal ? "&exclude=" + encodeURIComponent(excludeVal) : "") +
-        "&_t=" + Date.now();
+
+      let apiUrl = "";
+      if (activeNav === "vip") {
+        apiUrl =
+          "/api/premium-videos?cat=" + encodeURIComponent(activeVipCat) +
+          "&q=" + q +
+          "&limit=24&offset=" + offsetVal +
+          "&_t=" + Date.now();
+      } else {
+        const excludeVal = append
+          ? loadedItems.map((x) => x.id).filter((id) => id > 0).slice(-140).join(",")
+          : "";
+        apiUrl =
+          "/api/videos?tab=" + encodeURIComponent(activeTab) +
+          "&cat=" + encodeURIComponent(activeCatId) +
+          "&q=" + q +
+          "&limit=24&offset=" + offsetVal +
+          (excludeVal ? "&exclude=" + encodeURIComponent(excludeVal) : "") +
+          "&_t=" + Date.now();
+      }
 
       try {
         const res = await fetch(apiUrl, { headers: tgHeaders() });
         if (!res.ok) throw new Error("retry");
         const data = await res.json();
         const items = data.items || [];
-        if (!items.length && !append && retryAttempt < 2) {
+        if (activeNav === "vip" && Array.isArray(data.categories)) {
+          vipCategories = data.categories;
+          renderQuickCategories();
+        }
+        if (!items.length && !append && activeNav !== "vip" && retryAttempt < 2) {
           setTimeout(() => loadContent(false, retryAttempt + 1), 350);
           return;
         }
@@ -2197,6 +2430,7 @@ export function getClientScript({ tabsJson, catsJson, initialJson, sharedJson })
       showingSavedOnly = false;
       activeTab = "random";
       activeCatId = "";
+      activeVipCat = "";
       searchInput.value = "";
       searchClearBtn.classList.remove("show");
       catFilterInput.value = "";
