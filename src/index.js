@@ -73,6 +73,11 @@ export default {
       return handleApiVideos(request, url, env, ctx);
     }
 
+    if (url.pathname === "/api/premium-videos") {
+      if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
+      return handleApiPremiumVideos(request, url, env);
+    }
+
     if (url.pathname === "/api/start") {
       if (!isSameSiteRequest(request, url)) return new Response("Forbidden", { status: 403 });
       const p = (url.searchParams.get("p") || "").trim();
@@ -447,6 +452,88 @@ async function handleApiMe(request, env) {
   return jsonResponse({ access, plans }, 200, { "Cache-Control": "no-store" });
 }
 
+/* ---------------- PREMIUM VIDEOS FEED (VIP SECTION) ---------------- */
+
+async function handleApiPremiumVideos(request, url, env) {
+  const reqUser = await resolveRequestUser(request, env);
+  const access = await getUserAccessState(env.DB, reqUser, env);
+  const isUnlocked = access.isAdmin || access.isPremium;
+
+  if (!env.DB) {
+    return jsonResponse({ items: [], categories: [], isUnlocked }, 200, { "Cache-Control": "no-store" });
+  }
+  await ensureSchema(env.DB);
+
+  const catFilter = (url.searchParams.get("cat") || "").trim();
+  const qFilter = (url.searchParams.get("q") || "").trim();
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 24, 6), 60);
+  const offset = Math.max(0, parseInt(url.searchParams.get("offset") || "0", 10) || 0);
+
+  const conds = [];
+  const params = [];
+  if (catFilter) {
+    conds.push(`category = ?`);
+    params.push(catFilter);
+  }
+  if (qFilter) {
+    conds.push(`(title LIKE ? OR description LIKE ? OR category LIKE ?)`);
+    params.push(`%${qFilter}%`, `%${qFilter}%`, `%${qFilter}%`);
+  }
+  const whereSql = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+
+  const [rowsRes, catsRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT id, title, category, video_url, thumb, description, duration, created_at
+       FROM premium_videos ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`
+    )
+      .bind(...params, limit, offset)
+      .all(),
+    env.DB.prepare(`SELECT DISTINCT category FROM premium_videos ORDER BY category ASC`).all(),
+  ]);
+
+  const secret = env.APP_SECRET;
+  const items = await Promise.all(
+    (rowsRes?.results || []).map(async (row) => {
+      const cleanUrl = normalizeVideoUrl(row.video_url || "");
+      const [thumbTok, playTok, watchKey] = await Promise.all([
+        row.thumb ? signMediaToken(row.thumb, "t", secret) : Promise.resolve(""),
+        isUnlocked && isLikelyDirectVideo(cleanUrl) ? signMediaToken(cleanUrl, "v", secret, "") : Promise.resolve(""),
+        signPayload(
+          {
+            t: "wp",
+            id: row.id,
+            mp4: cleanUrl,
+            thumb: row.thumb || "",
+            title: row.title || "VIP Video",
+            desc: (row.description || "").slice(0, 300),
+            dur: Number(row.duration || 0),
+            exp: Date.now() + 12 * 60 * 60 * 1000,
+          },
+          secret
+        ),
+      ]);
+
+      return {
+        id: row.id,
+        isPremiumVideo: true,
+        locked: !isUnlocked,
+        category: row.category || "VIP Exclusive",
+        title: row.title,
+        desc: row.description || "",
+        duration: Number(row.duration || 0),
+        date: row.created_at ? new Date(Number(row.created_at)).toISOString() : "",
+        thumbPath: thumbTok ? `/m/t?k=${encodeURIComponent(thumbTok)}` : "",
+        playPath: playTok ? `/m/v?k=${encodeURIComponent(playTok)}` : "",
+        isHls: isHlsUrl(cleanUrl),
+        watchKey,
+      };
+    })
+  );
+
+  const categories = (catsRes?.results || []).map((c) => c.category).filter(Boolean);
+  return jsonResponse({ items, categories, isUnlocked }, 200, { "Cache-Control": "no-store" });
+}
+
 async function handleApiWatch(request, env) {
   let body = {};
   try {
@@ -456,14 +543,61 @@ async function handleApiWatch(request, env) {
   const watchKey = body?.watchKey || "";
   const forceRefresh = Boolean(body?.forceRefresh);
   const payload = await verifyPayload(watchKey, env.APP_SECRET);
-  if (!payload || payload.t !== "w") {
+  if (!payload || (payload.t !== "w" && payload.t !== "wp")) {
     return jsonResponse({ allowed: false, error: "Watch token expired, refresh page" }, 403);
   }
 
   const reqUser = await resolveRequestUser(request, env);
   const access = await getUserAccessState(env.DB, reqUser, env);
 
-  // Step 1: Resolve video stream FIRST so failed streams never waste credits
+  // Dedicated VIP / Premium-only Video Check
+  if (payload.t === "wp") {
+    if (!access.isAdmin && !access.isPremium) {
+      const plans = await getPlans(env.DB);
+      return jsonResponse(
+        {
+          allowed: false,
+          requirePremium: true,
+          error: "💎 VIP Membership required to watch Premium Videos!",
+          access,
+          plans,
+        },
+        200,
+        { "Cache-Control": "no-store" }
+      );
+    }
+
+    let vipUrl = normalizeVideoUrl(payload.mp4 || "");
+    if (vipUrl && !isLikelyDirectVideo(vipUrl)) {
+      const resolved = await resolveFreshVideoFromLoc(vipUrl, null, { title: payload.title });
+      if (resolved?.mp4) vipUrl = resolved.mp4;
+    }
+
+    if (!vipUrl || !/^https?:\/\//i.test(vipUrl)) {
+      return jsonResponse({ allowed: false, error: "VIP video link unavailable", access }, 200);
+    }
+
+    const [playToken, thumbToken] = await Promise.all([
+      signMediaToken(vipUrl, "v", env.APP_SECRET, ""),
+      payload.thumb ? signMediaToken(payload.thumb, "t", env.APP_SECRET) : Promise.resolve(""),
+    ]);
+
+    return jsonResponse(
+      {
+        allowed: true,
+        showAd: false,
+        adsPerVideo: 0,
+        playPath: `/m/v?k=${encodeURIComponent(playToken)}`,
+        isHls: isHlsUrl(vipUrl),
+        thumbPath: thumbToken ? `/m/t?k=${encodeURIComponent(thumbToken)}` : "",
+        access,
+      },
+      200,
+      { "Cache-Control": "no-store" }
+    );
+  }
+
+  // Regular Free / Share-Credit Videos
   let mp4 = forceRefresh ? "" : normalizeVideoUrl(payload.mp4 || "");
   let thumb = payload.thumb || "";
   let title = payload.title || "Video";
@@ -506,7 +640,6 @@ async function handleApiWatch(request, env) {
     return jsonResponse({ allowed: false, error: "Video source offline, try another video", access }, 200);
   }
 
-  // Step 2: Check / Deduct free quota or share reward credits
   const canBypass = access.isAdmin || access.isPremium;
   const mediaKey = await shortHashHex(payload.loc || payload.mp4 || payload.title || "v", 16);
 
@@ -606,11 +739,14 @@ async function handleAdminRoutes(request, url, env) {
   await ensureSchema(env.DB);
 
   if (url.pathname === "/api/admin/overview" && request.method === "GET") {
-    const [settings, plans, premRes, botStatsRow] = await Promise.all([
+    const [settings, plans, premRes, premVidsRes, botStatsRow] = await Promise.all([
       getAppSettings(env.DB),
       getPlans(env.DB),
       env.DB.prepare(
         `SELECT user_id, plan_label, granted_by, granted_at, expires_at FROM premium_users ORDER BY granted_at DESC LIMIT 100`
+      ).all(),
+      env.DB.prepare(
+        `SELECT id, title, category, video_url, thumb, description, duration, created_at FROM premium_videos ORDER BY id DESC LIMIT 100`
       ).all(),
       env.DB.prepare(
         `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN is_blocked = 0 THEN 1 ELSE 0 END), 0) AS active FROM bot_users`
@@ -624,12 +760,54 @@ async function handleAdminRoutes(request, url, env) {
         settings,
         plans,
         premiumUsers: premRes?.results || [],
+        premiumVideos: premVidsRes?.results || [],
         botStats: { total: Number(botStatsRow?.total || 0), active: Number(botStatsRow?.active || 0) },
         istDate: getIstDateStr(),
       },
       200,
       { "Cache-Control": "no-store" }
     );
+  }
+
+  if (url.pathname === "/api/admin/premium-videos" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const title = String(body.title || "").trim().slice(0, 180);
+    const category = String(body.category || "VIP Exclusive").trim().slice(0, 60) || "VIP Exclusive";
+    const videoUrl = normalizeVideoUrl(body.video_url || "");
+    const thumb = normalizeVideoUrl(body.thumb || "");
+    const description = String(body.description || "").trim().slice(0, 800);
+    const durMins = Number(body.duration_minutes || 0);
+    const duration = Number.isFinite(durMins) && durMins > 0 ? Math.round(durMins * 60) : 0;
+
+    if (!title || !/^https?:\/\//i.test(videoUrl)) {
+      return jsonResponse({ error: "Valid Title and http/https Video Link are required" }, 400);
+    }
+    if (thumb && !/^https?:\/\//i.test(thumb)) {
+      return jsonResponse({ error: "Thumbnail URL must start with http:// or https://" }, 400);
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO premium_videos (title, category, video_url, thumb, description, duration, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(title, category, videoUrl, thumb, description, duration, Date.now())
+      .run();
+
+    const { results: premiumVideos } = await env.DB.prepare(
+      `SELECT id, title, category, video_url, thumb, description, duration, created_at FROM premium_videos ORDER BY id DESC LIMIT 100`
+    ).all();
+
+    return jsonResponse({ ok: true, premiumVideos: premiumVideos || [] });
+  }
+
+  if (url.pathname === "/api/admin/premium-videos" && request.method === "DELETE") {
+    const id = Number(url.searchParams.get("id") || 0);
+    if (!id) return jsonResponse({ error: "Invalid video ID" }, 400);
+    await env.DB.prepare(`DELETE FROM premium_videos WHERE id = ?`).bind(id).run();
+    const { results: premiumVideos } = await env.DB.prepare(
+      `SELECT id, title, category, video_url, thumb, description, duration, created_at FROM premium_videos ORDER BY id DESC LIMIT 100`
+    ).all();
+    return jsonResponse({ ok: true, premiumVideos: premiumVideos || [] });
   }
 
   if (url.pathname === "/api/admin/settings" && request.method === "POST") {
@@ -1688,6 +1866,16 @@ async function ensureSchema(db) {
       sitemap_url TEXT NOT NULL,
       created_at INTEGER NOT NULL
     )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS premium_videos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL,
+      video_url TEXT NOT NULL,
+      thumb TEXT,
+      description TEXT,
+      duration INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL
+    )`),
     db.prepare(`CREATE TABLE IF NOT EXISTS sync_state (
       sitemap_url TEXT PRIMARY KEY,
       lastmod TEXT,
@@ -2049,7 +2237,6 @@ async function queryD1Videos(db, tab, catConfig, query, limit, offset = 0, exclu
     params.push(`%${query}%`, `%${query}%`);
   }
 
-  // True non-repeating random across ALL 6,000+ videos
   if (!conditions.length && tab === "random") {
     try {
       const idPool = await getVideoIdPool(db);
